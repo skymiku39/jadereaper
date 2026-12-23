@@ -17,7 +17,8 @@
 // cuts overlap, the bone with the higher `z` keeps the ink and the lower one keeps plain paper there, so nothing
 // shows a hole when the upper piece moves away. A key turns its bone about its pivot (`rot`, degrees, clockwise),
 // shifts it (`x`, `y`) and scales it (`sx`, `sy`), and eases into the next key (`ease`). `fps` above 0 holds each
-// pose for that share of a second, like stop motion; `flat` is how much of the rig's old whole-puppet poses (tilt, squash, the waddle) stays;
+// pose for that share of a second, like stop motion; `flat` is how much of the rig's old whole-puppet poses stays
+// (the tilt, the shift, the waddle; of the squash only what scales both ways alike, since a quad cannot shear);
 // `seams` is "cut" (the rest bone and every piece with a `tab` has its own paper margin, the default) or "joined"
 // (only the drawing's outline does).
 //

@@ -61,11 +61,12 @@ pub extern "C" fn jr_reset(seed: u32) {
     let comic = g().comic_tune;
     let cull = g().cull;
     let skeletons = core::mem::replace(&mut g().skeletons, core::array::from_fn(|_| None));
-    let preview = g().rig_preview;
+    let (preview, still) = (g().rig_preview, g().rig_still);
     *g() = Game::new(seed);
     g().cull = cull;
     g().skeletons = skeletons;
     g().rig_preview = preview;
+    g().rig_still = still;
     g().set_view(w, h);
     g().boil = boil;
     g().draw_scale = scale;
@@ -316,6 +317,16 @@ pub extern "C" fn jr_rig_preview(rig: u32, clip: i32, t: f32) {
         } else {
             None
         };
+    }
+}
+
+/// The rig editor's held view: every puppet of the rig stands still, with no whole-puppet pose (the walk's sway
+/// and bob, an attack's lean) and no hover, so a clip held with `jr_rig_preview` is all that shapes it and the
+/// picture is the same whenever it is taken. Drawing only.
+#[no_mangle]
+pub extern "C" fn jr_rig_still(rig: u32, on: u32) {
+    if let Some(s) = g().rig_still.get_mut(rig as usize) {
+        *s = on != 0;
     }
 }
 

@@ -255,7 +255,10 @@ export async function addRigEditor(store, game) {
 	}
 	/** Edit another character. */
 	function showRig(rig) {
-		for (const r of rigNames) core.jr_rig_preview(rigId(r), -1, 0);
+		for (const r of rigNames) {
+			core.jr_rig_preview(rigId(r), -1, 0);
+			core.jr_rig_still(rigId(r), 0);
+		}
 		view.rig = rig;
 		view.bone = null;
 		view.cam = null;
@@ -440,7 +443,7 @@ export async function addRigEditor(store, game) {
 		  <select id="rgSeams">${SEAMS.map((s) => `<option ${s === (p.seams ?? "cut") ? "selected" : ""}>${s}</option>`).join("")}</select></div>
 		${rowNumber("rgFps", "Poses a second", p.fps ?? 0, "Above 0 the puppet holds each pose, like stop motion (8 to 12 reads as hand-made). 0 moves smoothly.", 'min="0" max="60" step="1"', "0 = smooth")}
 		<p class="about">Above 0, idle, walk and hurt hold each pose in real time. The clips the game stretches (wind-up, strike, recover, die, roll) show as many held poses as their real time allows and end on the clip's last pose: a 0.18 s strike at 8 a second shows only that one.</p>
-		${rowNumber("rgFlat", "Whole-sheet motion (0–1)", p.flat ?? 0, "How much of the game's own whole-puppet motion stays under the clips: the tilt, the squash, the waddle (0 to 1).", 'min="0" max="1" step="0.05"', "0 = clips only")}
+		${rowNumber("rgFlat", "Whole-sheet motion (0–1)", p.flat ?? 0, "How much of the game's own whole-puppet motion stays under the clips: the tilt, the shift, the waddle (0 to 1). Squash is left to the clips.", 'min="0" max="1" step="0.05"', "0 = clips only")}
 		<div class="rg-buttons">
 		  <button type="button" id="rgDup" title="A copy of this preset to change freely">Duplicate</button>
 		  ${inFile(p) ? `<button type="button" id="rgRevert" ${edited(p) ? "" : "disabled"} title="Back to what the rig file has">Reset preset</button>` : `<button type="button" id="rgDrop" title="Remove this added preset">Delete preset</button>`}
@@ -1653,15 +1656,15 @@ export async function addRigEditor(store, game) {
 		// beyond its own view.
 		core.jr_set_view(4000, 4000);
 		if (view.show === "hold") {
-			// The scene only keeps the line boil and the paper alive; the puppet is held in the clip.
-			core.jr_rig_preview(
-				rigId(view.rig),
-				p ? CLIPS.indexOf(view.clip) : -1,
-				view.t,
-			);
+			// The scene only keeps the line boil and the paper alive; the puppet is held in the clip, and stands
+			// still under it (no walk sway or hover), so the clip is all that shapes what is on the screen.
+			const held = CLIPS.indexOf(view.clip);
+			core.jr_rig_preview(rigId(view.rig), p ? held : -1, view.t);
+			core.jr_rig_still(rigId(view.rig), held < 0 ? 0 : 1);
 			stage.step(step);
 		} else {
 			core.jr_rig_preview(rigId(view.rig), -1, 0);
+			core.jr_rig_still(rigId(view.rig), 0);
 			stage.step(step);
 			follow(dt, shown);
 		}

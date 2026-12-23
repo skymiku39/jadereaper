@@ -234,6 +234,9 @@ pub struct Game {
     pub skeletons: [Option<crate::bones::Skeleton>; N_RIGS],
     /// The rig editor's preview: every puppet of a rig holds this clip at this time. Drawing only.
     pub rig_preview: [Option<(usize, f32)>; N_RIGS],
+    /// The rig editor holds every puppet of a rig still: no whole-puppet pose and no hover, so that a held clip is
+    /// all that shapes it. Drawing only.
+    pub rig_still: [bool; N_RIGS],
     /// The last pose the rig editor asked for (`jr_rig_pose`), for it to read back.
     pub(crate) pose_out: crate::bones::BonePose,
     /// Added to the part of the next instances: `SHADOW_ONLY` or `NO_SHADOW` (`defs.rs`), or 0.
@@ -367,6 +370,7 @@ impl Game {
             sheet_pose: core::array::from_fn(|i| RIGS[i].sheet),
             skeletons: core::array::from_fn(|_| None),
             rig_preview: [None; N_RIGS],
+            rig_still: [false; N_RIGS],
             pose_out: [crate::bones::Affine::ID; crate::bones::MAX_BONES],
             part_flag: 0.0,
             flips: Vec::new(),

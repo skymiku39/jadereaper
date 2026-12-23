@@ -579,6 +579,42 @@ fn img(rect: vec4f, q: vec2f) -> vec4f {
   return t * inside;
 }
 
+// The pixel's footprint in a part's own space: how far `VOut.p` moves from one pixel to the next, across the
+// screen and down it. The flat game's fragment shader sets it. The 3D scene views leave it at zero, which reads
+// as a part that is not squashed.
+var<private> FOOT: mat2x2f;
+// How much longer than wide a pixel's footprint on an image must be before the image is read more than once.
+const WIDE_FROM = 1.1;
+
+// A jointed puppet's piece (a rimmed image) read over the pixel's whole footprint where the piece is drawn
+// squashed. A clip flattens a corpse to half its height or less and the game then tips its sheet, so one read a
+// pixel steps over several texels down the image, and a line that lies nearly level comes out as a row of dashes.
+// The four reads spread along the footprint's long side by as much as it is longer than its short one: a piece
+// that is not squashed is read once, exactly as before, and a squashed one keeps its thin lines whole, as a
+// scaled-down picture does.
+fn imgWide(rect: vec4f, q: vec2f, h: vec2f) -> vec4f {
+  let texels = vec2f(rect.z, abs(rect.w)) * vec2f(textureDimensions(atlas));
+  let k = texels / (2.0 * h);
+  let u = FOOT[0] * k;
+  let v = FOOT[1] * k;
+  // The footprint is the ellipse the two steps span: its long and short sides, in texels, and the long one's
+  // direction.
+  let a = u.x * u.x + v.x * v.x;
+  let b = u.x * u.y + v.x * v.y;
+  let c = u.y * u.y + v.y * v.y;
+  let mid = 0.5 * (a + c);
+  let rad = sqrt(0.25 * (a - c) * (a - c) + b * b);
+  let major = sqrt(mid + rad);
+  let minor = sqrt(max(mid - rad, 0.0));
+  let spread = major - WIDE_FROM * minor;
+  if (spread <= 0.0) { return img(rect, q); }
+  var dir = vec2f(b, mid + rad - a);
+  if (dot(dir, dir) < 1e-12 * (a + c) * (a + c)) { dir = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), a >= c); }
+  let along = normalize(dir) * spread / texels;
+  return 0.25 * (img(rect, q - 0.375 * along) + img(rect, q - 0.125 * along) +
+      img(rect, q + 0.125 * along) + img(rect, q + 0.375 * along));
+}
+
 // A rect with a negative height holds an image with its paper margin drawn in, in a marker colour (RIM, which
 // src/characters.js paints it with). A piece of a jointed puppet whose seams are joined is baked like this, so the
 // margin follows the drawing's own outline and stops at the cuts between pieces. A colour rather than a level of
@@ -626,7 +662,7 @@ fn paperCover(slot: i32, part: i32, p: vec2f, h: vec2f, seed: f32) -> f32 {
   let rect = P.uv[clamp(slot, 0, RECTS - 1)];
   if (rect.z > 0.0) {
     let q = p / h * 0.5 + 0.5;
-    if (rimmed(rect)) { return img(rect, q).a; }
+    if (rimmed(rect)) { return imgWide(rect, q, h).a; }
     let r = G.margin / (2.0 * h);
     var mx = img(rect, q).a;
     for (var k = 0; k < 8; k++) {
@@ -647,6 +683,7 @@ struct FOut {
 
 @fragment
 fn fs(i: VOut) -> FOut {
+  FOOT = mat2x2f(dpdx(i.p), dpdy(i.p));
   // The depth is one value for the whole instance (see DEPTH_STEPS), written back exactly: the same instance
   // must always draw over itself, and what is left of interpolating it across a triangle must not decide that.
   return FOut(paperColor(i), round(i.pos.z * DEPTH_STEPS) / DEPTH_STEPS);
@@ -742,8 +779,9 @@ fn paperColor(i: VOut) -> vec4f {
 
   if (rect.z > 0.0) {
     // Image override from the atlas.
-    var t = img(rect, p / h * 0.5 + 0.5);
-    if (rimmed(rect)) { t = rimless(t); }
+    let q = p / h * 0.5 + 0.5;
+    var t: vec4f;
+    if (rimmed(rect)) { t = rimless(imgWide(rect, q, h)); } else { t = img(rect, q); }
     fill = t.a;
     // A dyed image (the ooze) is coloured in: its white shows the part's colour, its ink stays ink.
     col = select(t.rgb, t.rgb * i.color.rgb, isDyed(part));

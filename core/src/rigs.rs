@@ -145,6 +145,16 @@ pub struct Pose3 {
     pub curl: f32,
 }
 
+impl Pose3 {
+    /// Standing as drawn: no shift, tilt or squash, the sheet flat to the camera.
+    pub const REST: Pose3 = Pose3 {
+        flat: Pose::REST,
+        sheet: Sheet::FLAT,
+        spin: 0.0,
+        curl: 0.0,
+    };
+}
+
 /// The walk cycle and a clock, which the animation record does not carry: they come from the drawing side.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Gait {
@@ -379,9 +389,19 @@ impl Game {
                 jointed = Some((sk.host, sk.flat.clamp(0.0, 1.0), sk.joined, at));
             }
         }
-        // The bones move the body themselves, so the rig's own whole-puppet pose is turned down.
+        // The bones move the body themselves, so the rig's own whole-puppet pose is turned down. Of its squash only
+        // what scales both ways alike is kept. A quad cannot shear, so a lopsided squash would scale each turned
+        // piece along its own sides and not along the puppet's, and the pieces would slip along their seams.
         let pose = match jointed {
-            Some((_, keep, ..)) => Pose::REST.mix(&p3.flat, keep),
+            Some((_, keep, ..)) => {
+                let kept = Pose::REST.mix(&p3.flat, keep);
+                let even = (kept.sx * kept.sy).sqrt();
+                Pose {
+                    sx: even,
+                    sy: even,
+                    ..kept
+                }
+            }
             None => p3.flat,
         };
         let (f, s) = (look.face, look.scale);
@@ -754,12 +774,7 @@ mod tests {
         }
     }
 
-    const REST: Pose3 = Pose3 {
-        flat: Pose::REST,
-        sheet: Sheet::FLAT,
-        spin: 0.0,
-        curl: 0.0,
-    };
+    const REST: Pose3 = Pose3::REST;
 
     fn drawn_pose(p3: Pose3, sheet: Sheet) -> Vec<Inst> {
         let mut game = Game::new(3);
@@ -1109,6 +1124,34 @@ mod tests {
         assert_eq!(posed, flat);
         assert!(posed_moved && spun_moved);
     }
+    #[test]
+    fn a_rig_the_editor_holds_stands_still() {
+        // Standing, the reaper hops a little on every other step; held by the rig editor she does not.
+        let heights = |still: bool| {
+            let mut game = Game::new(11);
+            game.set_view(640.0, 360.0);
+            game.rig_still[RG_PLAYER] = still;
+            game.running = true;
+            game.enter_room(0);
+            let mut seen: Vec<i32> = Vec::new();
+            for _ in 0..120 {
+                game.update(1.0 / 60.0);
+                let body = game
+                    .inst
+                    .iter()
+                    .find(|i| part_of(i) == P_PLAYER_BODY)
+                    .unwrap();
+                let y = (body.y * 100.0).round() as i32;
+                if !seen.contains(&y) {
+                    seen.push(y);
+                }
+            }
+            seen.len()
+        };
+        assert!(heights(false) > 1);
+        assert_eq!(heights(true), 1);
+    }
+
     /// The player's rig with its body cut into two pieces: one as big as the body's own quad, one pinned to it.
     fn jointed(edge: bool) -> (Game, crate::bones::Skeleton) {
         use crate::bones::{Bone, Skeleton};
@@ -1351,6 +1394,51 @@ mod tests {
             .unwrap();
         assert!((pinned.x - host.x - 5.0).abs() < 1e-4);
         assert!((pinned.y - host.y + 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_jointed_puppet_keeps_only_an_even_squash() {
+        use crate::bones::{Affine, MAX_BONES};
+        // All of the whole-puppet pose is kept, so only the squash's own handling shows.
+        let draw = |flat: Pose| {
+            let (mut game, _) = jointed(true);
+            game.skeletons[RG_PLAYER].as_mut().unwrap().flat = 1.0;
+            game.inst.clear();
+            let mut l = look(Sheet::FLAT);
+            l.bones = Some((RG_PLAYER, [Affine::ID; MAX_BONES]));
+            game.draw_rig(&RIGS[RG_PLAYER], Pose3 { flat, ..REST }, l);
+            game.inst.clone()
+        };
+        let piece = |v: &[Inst], part: f32| *v.iter().find(|i| part_of(i) == part).unwrap();
+        let rest = draw(Pose::REST);
+        // A squash that widens as much as it flattens leaves the pieces as they were.
+        let lopsided = draw(Pose {
+            sx: 1.25,
+            sy: 0.8,
+            ..Pose::REST
+        });
+        // One that grows the puppet grows every piece, and its place above the ground, alike both ways.
+        let grown = draw(Pose {
+            sx: 1.44,
+            sy: 1.0,
+            ..Pose::REST
+        });
+        for part in [P_PLAYER_BONE_0, P_PLAYER_BONE_1] {
+            let (a, b, c) = (
+                piece(&rest, part),
+                piece(&lopsided, part),
+                piece(&grown, part),
+            );
+            for (was, same, more) in [
+                (a.x, b.x, c.x),
+                (a.y, b.y, c.y),
+                (a.hw, b.hw, c.hw),
+                (a.hh, b.hh, c.hh),
+            ] {
+                assert!((same - was).abs() < 1e-3, "{same} is not {was}");
+                assert!((more - was * 1.2).abs() < 1e-3, "{more} is not {was} * 1.2");
+            }
+        }
     }
 
     #[test]

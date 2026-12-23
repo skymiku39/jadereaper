@@ -7,7 +7,7 @@ use crate::game::{Act, Game, Phase};
 use crate::geom::{Area, Shape};
 use crate::moves::{After, Special, Stance, MOVES};
 use crate::player::HURT_IFRAME;
-use crate::rigs::{pose, Gait, Look};
+use crate::rigs::{pose, Gait, Look, Pose3};
 use crate::skills::{AreaKind, SkillKind, SKILLS};
 use core::f32::consts::TAU;
 
@@ -885,14 +885,19 @@ impl Game {
             hop: -3.0,
         };
         let held = self.held_gait(k.rig, &a, gait);
-        let p3 = pose(rig, &self.sheet_pose[k.rig], &a, held);
+        let still = self.rig_still[k.rig];
+        let p3 = if still {
+            Pose3::REST
+        } else {
+            pose(rig, &self.sheet_pose[k.rig], &a, held)
+        };
         let bones = self.bone_pose(k.rig, &a, gait);
         let mut y = e.y;
         if e.kind == K_DRAGON && e.phase == Phase::Windup && mv.special == Special::Dive {
             // Up into the air before the dive.
             y -= 160.0 * (e.pt / self.windup_of(&e)).min(1.0);
         }
-        if e.kind == K_WISP {
+        if e.kind == K_WISP && !still {
             // Wisps hover.
             y += (self.anim * 5.0 + e.seed * 20.0).sin() * 3.0;
         }
@@ -1085,7 +1090,11 @@ impl Game {
             hop,
         };
         let held = self.held_gait(RG_PLAYER, &a, gait);
-        let p3 = pose(&RIGS[RG_PLAYER], &self.sheet_pose[RG_PLAYER], &a, held);
+        let p3 = if self.rig_still[RG_PLAYER] {
+            Pose3::REST
+        } else {
+            pose(&RIGS[RG_PLAYER], &self.sheet_pose[RG_PLAYER], &a, held)
+        };
         let bones = self.bone_pose(RG_PLAYER, &a, gait);
         let s = self.draw_scale[0];
         let shadow = [INK[0], INK[1], INK[2], 0.22];
