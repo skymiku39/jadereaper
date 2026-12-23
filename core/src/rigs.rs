@@ -8,7 +8,8 @@
 use crate::anim::*;
 use crate::bones::{Bone, BonePose, MAX_BONES};
 use crate::defs::{
-    orient, Sheet, EDGE_ONLY, NO_SHADOW, NO_SHADOW_NO_EDGE, ROLL_TIME, SHADOW_ONLY, SHEET_PAD,
+    orient, Sheet, EDGE_ONLY, NO_SHADOW, NO_SHADOW_NO_EDGE, ROLL_TIME, SHADOW_ONLY, SHADOW_RANK,
+    SHADOW_RANK_ZERO, SHADOW_SOFT, SHEET_PAD,
 };
 use crate::game::Game;
 
@@ -578,10 +579,16 @@ impl Game {
             return;
         };
         // A jointed puppet's pieces overlap, so every piece's ground shadow is drawn before any piece: no
-        // piece's shadow falls on another, and the puppet's shadow is the one its whole drawing would cast.
-        for q in placed {
-            self.put_rig_sheet(q, look, sheet, reach, SHADOW_ONLY);
+        // piece's shadow falls on another, and the puppet's shadow is the one its whole drawing would cast. Each
+        // pixel takes one of them, so the ground is no darker where two overlap: first what the parts' paper
+        // covers whole, then the soft edges round that.
+        let first = self.inst.len();
+        for flag in [SHADOW_ONLY, SHADOW_SOFT] {
+            for q in placed {
+                self.put_rig_sheet(q, look, sheet, reach, flag);
+            }
         }
+        self.rank_shadows(first);
         // Joined pieces are one sheet, so their paper edges go under all of them (just before the first, so a part
         // behind the puppet stays behind its edge too) and none shows along a cut. Cut pieces each keep their own.
         let mut edges = joined;
@@ -598,6 +605,18 @@ impl Game {
                 NO_SHADOW
             };
             self.put_rig_sheet(q, look, sheet, reach, flag);
+        }
+    }
+
+    /// Rank the shadows drawn since instance `first`, a puppet's, so that each pixel takes only the first of them
+    /// to reach it (`SHADOW_RANK` in `defs.rs`): the renderer draws instance `i` at depth `i`, nearer than all
+    /// before it, and these in turn at the depths of the last of them back to the first.
+    fn rank_shadows(&mut self, first: usize) {
+        let n = self.inst.len() - first;
+        debug_assert!(n as f32 <= SHADOW_RANK_ZERO);
+        for (j, i) in self.inst[first..].iter_mut().enumerate() {
+            let shift = n as f32 - 1.0 - 2.0 * j as f32;
+            i.part += SHADOW_RANK * (SHADOW_RANK_ZERO + shift);
         }
     }
 
@@ -1059,7 +1078,54 @@ mod tests {
 
     /// The flag on a piece of a jointed puppet (`SHADOW_ONLY`, `NO_SHADOW`, ...), as a count of `NO_SHADOW`s.
     fn flag(i: &Inst) -> f32 {
-        (i.part / NO_SHADOW).floor()
+        (i.part / NO_SHADOW).floor() % FLAGS
+    }
+
+    /// The part id of an instance, without its boil pose, flag or rank.
+    fn part_of(i: &Inst) -> f32 {
+        i.part % PART_SLOTS
+    }
+
+    #[test]
+    fn a_jointed_puppets_shadows_are_ranked_back_to_front() {
+        use crate::bones::{Affine, MAX_BONES};
+        for joined in [false, true] {
+            let v = drawn_held(true, joined, [Affine::ID; MAX_BONES], Sheet::FLAT);
+            // The depth the renderer draws an instance at, as its place in the order: its own, moved by its rank.
+            let rank = |k: usize| {
+                let field = (v[k].part / SHADOW_RANK).floor();
+                let shift = if field > 0.0 {
+                    field - SHADOW_RANK_ZERO
+                } else {
+                    0.0
+                };
+                k as f32 + shift
+            };
+            let shadows: Vec<usize> = (0..v.len())
+                .filter(|&k| flag(&v[k]) == 2.0 || flag(&v[k]) == 5.0)
+                .collect();
+            // Every part's shadow twice, what its paper covers whole before any soft edge, and all of them before
+            // anything else of the puppet.
+            let parts = shadows.len() / 2;
+            assert!(parts >= 3 && shadows == (0..2 * parts).collect::<Vec<_>>());
+            assert!(shadows[..parts].iter().all(|&k| flag(&v[k]) == 2.0));
+            assert!(shadows[parts..].iter().all(|&k| flag(&v[k]) == 5.0));
+            for k in 0..parts {
+                assert_eq!(part_of(&v[k]), part_of(&v[k + parts]));
+            }
+            // Each lies further away than the one before it, so it leaves the pixels that one took, and none
+            // as far as anything drawn before the puppet.
+            for w in shadows.windows(2) {
+                assert_eq!(rank(w[1]), rank(w[0]) - 1.0);
+            }
+            assert_eq!(rank(*shadows.last().unwrap()), 0.0);
+            // The rest keeps its place, in front of every shadow.
+            for k in 2 * parts..v.len() {
+                assert_eq!(rank(k), k as f32);
+            }
+            // The rank leaves the part, its pose and its flag readable.
+            assert!(v.iter().all(|i| part_of(i) < PART_SLOTS && flag(i) <= 5.0));
+        }
     }
 
     #[test]
@@ -1073,10 +1139,11 @@ mod tests {
                 .collect()
         };
         assert!(of(P_PLAYER_BODY).is_empty());
-        // Each piece twice: its ground shadow, then the piece without one, so no piece's shadow falls on another.
-        assert_eq!(of(P_PLAYER_BONE_0), [2.0, 1.0]);
-        assert_eq!(of(P_PLAYER_BONE_1), [2.0, 1.0]);
-        let last_shadow = v.iter().rposition(|i| flag(i) == 2.0).unwrap();
+        // Each piece three times: its ground shadow and that shadow's soft edge, then the piece without one, so no
+        // piece's shadow falls on another.
+        assert_eq!(of(P_PLAYER_BONE_0), [2.0, 5.0, 1.0]);
+        assert_eq!(of(P_PLAYER_BONE_1), [2.0, 5.0, 1.0]);
+        let last_shadow = v.iter().rposition(|i| flag(i) == 5.0).unwrap();
         let first_sheet = v.iter().position(|i| flag(i) == 1.0).unwrap();
         assert!(last_shadow < first_sheet);
         // The pinned piece lies on the one it is pinned to.
@@ -1087,7 +1154,7 @@ mod tests {
         };
         assert!(at(P_PLAYER_BONE_0) < at(P_PLAYER_BONE_1));
         // The puppet's other parts go the same way, so the whole puppet's shadows lie under all of it.
-        assert_eq!(of(P_SCYTHE), [2.0, 1.0]);
+        assert_eq!(of(P_SCYTHE), [2.0, 5.0, 1.0]);
     }
 
     #[test]
@@ -1196,14 +1263,14 @@ mod tests {
                 .map(flag)
                 .collect()
         };
-        // Shadow, then edge, then the sheet without either.
-        assert_eq!(of(P_PLAYER_BONE_0), [2.0, 4.0, 3.0]);
-        assert_eq!(of(P_PLAYER_BONE_1), [2.0, 4.0, 3.0]);
+        // Shadow and its soft edge, then the paper edge, then the sheet without either.
+        assert_eq!(of(P_PLAYER_BONE_0), [2.0, 5.0, 4.0, 3.0]);
+        assert_eq!(of(P_PLAYER_BONE_1), [2.0, 5.0, 4.0, 3.0]);
         let last_edge = v.iter().rposition(|i| flag(i) == 4.0).unwrap();
         let first_sheet = v.iter().position(|i| flag(i) == 3.0).unwrap();
         assert!(last_edge < first_sheet);
         // A part that is not a piece keeps its edge with its sheet.
-        assert_eq!(of(P_SCYTHE), [2.0, 1.0]);
+        assert_eq!(of(P_SCYTHE), [2.0, 5.0, 1.0]);
         // A piece from inside the drawing has no edge at all.
         let v = drawn_held(false, true, [Affine::ID; MAX_BONES], Sheet::FLAT);
         let flags: Vec<f32> = v
@@ -1211,7 +1278,7 @@ mod tests {
             .filter(|i| i.part % PART_SLOTS == P_PLAYER_BONE_1)
             .map(flag)
             .collect();
-        assert_eq!(flags, [2.0, 3.0]);
+        assert_eq!(flags, [2.0, 5.0, 3.0]);
     }
 
     #[test]
@@ -1251,6 +1318,6 @@ mod tests {
             .filter(|i| i.part % PART_SLOTS == P_PLAYER_BONE_1)
             .map(flag)
             .collect();
-        assert_eq!(flags, [2.0, 3.0]);
+        assert_eq!(flags, [2.0, 5.0, 3.0]);
     }
 }

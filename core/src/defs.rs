@@ -19,7 +19,7 @@ pub struct Inst {
     pub hh: f32,
     pub rot: f32,
     /// Part id plus `PART_SLOTS` times the line boil pose (see `Game::put`), plus a flag (`NO_SHADOW` to
-    /// `EDGE_ONLY`) for a piece of a jointed puppet.
+    /// `SHADOW_SOFT`) for a piece of a jointed puppet, plus the rank of such a piece's shadow (`SHADOW_RANK`).
     pub part: f32,
     /// 0..1, flashes the part white when hit.
     pub flash: f32,
@@ -114,8 +114,25 @@ pub const MAX_POSES: u32 = 8;
 /// Added to an instance's part (past every `id + PART_SLOTS * pose`) to draw only its ground shadow, or
 /// everything but it. A jointed puppet's pieces overlap, so their shadows are all drawn first and none falls
 /// on another piece. `RECTS` and the flags in `src/shader.wgsl` must match.
+///
+/// The shadows are see-through, so where two pieces' shadows overlap the ground would be twice as dark, and the
+/// overlaps move with the pose. So a puppet's shadows are drawn twice, each pixel taking the first that reaches it
+/// (see `SHADOW_RANK`): `SHADOW_ONLY` draws what a part's paper covers whole, `SHADOW_SOFT` then the soft edge
+/// round it, which only shows where no part's paper covers the ground whole.
 pub const SHADOW_ONLY: f32 = 2.0 * PART_SLOTS * MAX_POSES as f32;
 pub const NO_SHADOW: f32 = PART_SLOTS * MAX_POSES as f32;
+/// Only the soft edge of its ground shadow (see `SHADOW_ONLY`).
+pub const SHADOW_SOFT: f32 = 5.0 * PART_SLOTS * MAX_POSES as f32;
+/// The flags run below this many `NO_SHADOW`s; past them the part carries a shadow's rank.
+pub const FLAGS: f32 = 8.0;
+/// One step of a shadow's rank, added to its part past the flags: `SHADOW_RANK * (SHADOW_RANK_ZERO + shift)`. The
+/// renderer draws each instance nearer than those before it, as far as its depth buffer goes, and a pixel only
+/// takes what is as near as what it holds, so everything draws over what came before as if there were no depth
+/// buffer at all. The `shift` moves a shadow that many instances along in that order: a puppet's shadows are
+/// ranked back to front in turn (`Game::rank_shadows`), so each lies further away than those drawn before it and
+/// leaves alone the pixels they took.
+pub const SHADOW_RANK: f32 = FLAGS * PART_SLOTS * MAX_POSES as f32;
+pub const SHADOW_RANK_ZERO: f32 = 64.0;
 /// No ground shadow and no paper edge either: a piece cut from inside the drawing, where the pieces under it show
 /// the puppet's edge along its outline, and every piece of a puppet whose seams are joined, which draws its edges
 /// first (`EDGE_ONLY`). A cut inside the drawing then has no thickness.

@@ -34,13 +34,25 @@ struct Globals {
 // line boil pose. Parts without poses have the same rect in every pose slot.
 const PART_SLOTS = 128;
 const RECTS = 1024;     // PART_SLOTS * MAX_POSES
-// Past the rects, the part carries a flag for a piece of a jointed puppet (NO_SHADOW to EDGE_ONLY in
+// Past the rects, the part carries a flag for a piece of a jointed puppet (NO_SHADOW to SHADOW_SOFT in
 // core/src/defs.rs): 1 draws everything but its ground shadow, 2 only its ground shadow, 3 neither its ground
-// shadow nor its paper edge, 4 only its paper edge.
+// shadow nor its paper edge, 4 only its paper edge, 5 only the soft edge of its ground shadow.
 const NO_SHADOW = 1;
 const SHADOW_ONLY = 2;
 const NO_SHADOW_NO_EDGE = 3;
 const EDGE_ONLY = 4;
+const SHADOW_SOFT = 5;
+// Past the flags, a jointed puppet's shadow carries its rank (SHADOW_RANK in core/src/defs.rs): how many
+// instances along in the drawing order its depth is, plus RANK_ZERO.
+const FLAGS = 8;
+const RANK_ZERO = 64;
+// The depth buffer has a step for each instance (MAX_INSTANCES in src/renderer.js, and one to spare). Instance
+// `i` is drawn at step `i`, nearer than every instance before it, and a pixel takes whatever is as near as what
+// it holds: so all draw over what came before, as with no depth buffer at all. Only a jointed puppet's shadows
+// use it. They are see-through, and where two of its pieces' shadows overlap the ground would be twice as dark,
+// so the core ranks them the other way round, each further away than the ones before it, and a pixel takes
+// only the first of them to reach it.
+const DEPTH_STEPS = 4097.0;
 
 struct PartRects {
   uv: array<vec4f, RECTS>,   // atlas rect per part id and pose (x, y, w, h); w = 0 means no image
@@ -387,7 +399,7 @@ struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) p: vec2f,                         // part space (x right, y down), mirrored by facing
   @location(1) @interpolate(flat) half: vec2f,
-  @location(2) @interpolate(flat) misc: vec4f,   // shadow (1), edge (2) or sheet (0), part, flash, seed
+  @location(2) @interpolate(flat) misc: vec4f,   // sheet (0), shadow (1, or 3 and 4: see `vs`) or edge (2), part, flash, seed
   @location(3) @interpolate(flat) color: vec4f,
   @location(4) side: vec2f,                      // facing (> 0 the front shows), brightness from the light
   @location(5) under: vec2f,                     // for a shadow: the sheet's own part-space point over this pixel
@@ -434,6 +446,7 @@ fn sheetNormal(l: vec2f, top: f32, bend: f32, rot: f32, t: f32, lean: f32) -> ve
 // and the puppet's height, both in world units.
 @vertex
 fn vs(@builtin(vertex_index) vi: u32,
+      @builtin(instance_index) ii: u32,
       @location(0) a: vec4f,
       @location(1) b: vec4f,
       @location(2) c: vec4f,
@@ -445,7 +458,8 @@ fn vs(@builtin(vertex_index) vi: u32,
   let layer = vi / SHEET_VERTS;
   let raw = i32(b.y + 0.5);
   let slot = raw % RECTS;
-  let flag = raw / RECTS;
+  let flag = (raw / RECTS) % FLAGS;
+  let ranked = raw / (RECTS * FLAGS);
   let is_shadow = layer == 0u;
   let is_edge = layer >= 1u && layer <= EDGE_LAYERS;
   let k = vi % SHEET_VERTS;
@@ -492,19 +506,27 @@ fn vs(@builtin(vertex_index) vi: u32,
       o.under = vec2f((l.x + dl.x) * flip, l.y + dl.y);
     }
     // Flat parts cast no shadow, and a jointed puppet's pieces cast theirs from their shadow-only copies.
-    if (isFlat(slot % PART_SLOTS) || (flag != 0 && flag != SHADOW_ONLY)) { w = vec2f(1e6); }
+    if (isFlat(slot % PART_SLOTS) || (flag != 0 && flag != SHADOW_ONLY && flag != SHADOW_SOFT)) { w = vec2f(1e6); }
   } else {
     w.y -= lift;
     // Flat ink has no thickness, and a thickness of zero draws no edge.
     if (is_edge && (G.thick <= 0.0 || isFlat(slot % PART_SLOTS))) { w = vec2f(1e6); }
-    if (flag == SHADOW_ONLY || (is_edge && flag == NO_SHADOW_NO_EDGE) || (!is_edge && flag == EDGE_ONLY)) {
+    if (flag == SHADOW_ONLY || flag == SHADOW_SOFT || (is_edge && flag == NO_SHADOW_NO_EDGE) ||
+        (!is_edge && flag == EDGE_ONLY)) {
       w = vec2f(1e6);
     }
   }
   let ndc = (w - G.cam) / (G.view * 0.5);
-  o.pos = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
+  // Its step in the depth buffer (see DEPTH_STEPS): its place in the drawing order, moved by a shadow's rank.
+  let step = f32(i32(ii) + select(0, ranked - RANK_ZERO, ranked > 0));
+  o.pos = vec4f(ndc.x, -ndc.y, 1.0 - (step + 1.0) / DEPTH_STEPS, 1.0);
   o.half = half;
-  o.misc = vec4f(select(select(0.0, 2.0, is_edge), 1.0, is_shadow), f32(slot), b.zw);
+  // What the layer is: the sheet (0), a ground shadow (1), the paper's edge (2), or of a jointed puppet's ground
+  // shadow what its paper covers whole (3) or the soft edge round that (4).
+  var kind = select(select(0.0, 2.0, is_edge), 1.0, is_shadow);
+  if (is_shadow && flag == SHADOW_ONLY) { kind = 3.0; }
+  if (is_shadow && flag == SHADOW_SOFT) { kind = 4.0; }
+  o.misc = vec4f(kind, f32(slot), b.zw);
   o.color = c;
   o.side = vec2f(facing, shade);
   // Depth in puppet heights; a part outside any puppet (reach 0) stays at zero and never fades.
@@ -537,7 +559,8 @@ fn rimless(t: vec4f) -> vec4f {
   return vec4f(min((t.rgb - m * RIM) / max(a, 0.004), vec3f(1.0)), a);
 }
 
-// How much of a jointed piece's image casts a ground shadow. Pieces overlap, and each casts its own see-through
+// How much of a jointed piece's image casts a ground shadow, where the shadows are not drawn once a pixel (the 3D
+// scene views; the flat game ranks them, see DEPTH_STEPS). Pieces overlap, and each casts its own see-through
 // shadow, so paper that only lies under or over another piece (a tab at a pin, the body's paper behind a face) must
 // cast none, or the overlap would be darker. The bake (src/characters.js) marks that paper with an alpha of 254 of
 // 255: opaque to everything else, and clear here. The mark is read from the texels themselves, before they are
@@ -578,9 +601,16 @@ fn paperCover(slot: i32, part: i32, p: vec2f, h: vec2f, seed: f32) -> f32 {
 
 fn luma(c: vec3f) -> f32 { return dot(c, vec3f(0.299, 0.587, 0.114)); }
 
+struct FOut {
+  @location(0) color: vec4f,
+  @builtin(frag_depth) depth: f32,
+};
+
 @fragment
-fn fs(i: VOut) -> @location(0) vec4f {
-  return paperColor(i);
+fn fs(i: VOut) -> FOut {
+  // The depth is one value for the whole instance (see DEPTH_STEPS), written back exactly: the same instance
+  // must always draw over itself, and what is left of interpolating it across a triangle must not decide that.
+  return FOut(paperColor(i), round(i.pos.z * DEPTH_STEPS) / DEPTH_STEPS);
 }
 
 // The colour of one pixel of a paper part. Its own function so the 3D scene views (src/scenes/, #71) can draw the
@@ -594,7 +624,7 @@ fn paperColor(i: VOut) -> vec4f {
   let aa = G.px;
   let rect = P.uv[clamp(slot, 0, RECTS - 1)];
 
-  if (i.misc.x > 1.5) {
+  if (i.misc.x > 1.5 && i.misc.x < 2.5) {
     // The paper's edge: the sheet's outline, in the cut edge's colour, shaded and faded like the sheet.
     let cover = paperCover(slot, part, i.p, h, seed) * i.color.a;
     if (cover < 0.004) { discard; }
@@ -606,13 +636,26 @@ fn paperColor(i: VOut) -> vec4f {
   if (i.misc.x > 0.5) {
     // The ground shadow, drawn before the sheet. The sheet covers it where it is opaque; where the sheet is
     // see-through (a flickering player), take out the part the sheet's paper would have covered.
+    // A jointed puppet's shadows in the flat game: each pixel takes one of them (see DEPTH_STEPS).
+    let once = i.misc.x > 2.5;
     var sh = 0.0;
     if (rect.z > 0.0) {
-      // The pieces of a jointed puppet carry their margin and marks; any other part's alpha is what it says.
+      // The pieces of a jointed puppet carry their margin, which casts no shadow, as no part's margin does. Drawn
+      // once a pixel, all of a piece's paper casts one; otherwise only the paper marked as its own (ownCover).
       let q = i.p / h * 0.5 + 0.5;
-      if (rimmed(rect)) { sh = ownCover(rect, q); } else { sh = img(rect, q).a; }
+      if (!rimmed(rect)) { sh = img(rect, q).a; }
+      else if (once) { sh = rimless(img(rect, q)).a; }
+      else { sh = ownCover(rect, q); }
     } else {
       sh = smoothstep(3.0, -3.0, shape(part, i.p, h, seed).d - G.margin);
+    }
+    if (once) {
+      // First what the paper covers whole, from every part of the puppet, then the soft edges, which only reach
+      // the pixels none of those took. An image's edge is a texel wide, and two pieces cut apart each have half
+      // of the texels along their cut: drawn whole from the half way line, they leave no pale line between them.
+      let whole = sh >= 0.5;
+      if (whole != (i.misc.x < 3.5)) { discard; }
+      if (whole && rect.z > 0.0) { sh = 1.0; }
     }
     sh *= G.shadow_a;
     if (i.color.a < 0.999 && sh > 0.004) {

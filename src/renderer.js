@@ -10,7 +10,7 @@ const INSTANCE_BYTES = 72;
 // Vertices per instance: the ground shadow, 2 layers of paper edge, then the sheet, each cut into 8 strips of 2
 // triangles (STRIPS and EDGE_LAYERS in src/shader.wgsl).
 const INSTANCE_VERTS = 192;
-const MAX_INSTANCES = 4096;
+const MAX_INSTANCES = 4096; // DEPTH_STEPS in src/shader.wgsl is one more
 const WORLD_HEIGHT = 460; // world units across the shorter screen side, before the core's zoom
 // The core sends part id + PART_SLOTS * pose (core/src/defs.rs), and the rect table has a row for each.
 const PART_SLOTS = 128;
@@ -119,7 +119,11 @@ async function loadPartImages(bake, boilSettings, rigChoice) {
 		.flatMap((b) => b.poses ?? [])
 		.sort((a, b) => b.height - a.height);
 	const where = new Map();
-	for (let shrink = fit; ; shrink *= 0.92) {
+	// `fit` is a cautious guess: the rows usually hold more. With jointed rigs the images are tried at their own
+	// size first, since a piece drawn smaller has the hard edges of its cuts and the marks in its alpha (see
+	// `drawRim` in src/characters.js) blurred, and light then shows through the seams of its shadow.
+	const first = rigs.list.length ? 1 : fit;
+	for (let shrink = first; ; shrink = shrink > fit ? fit : shrink * 0.92) {
 		ctx.clearRect(0, 0, SIZE, SIZE);
 		x = y = GAP;
 		rowH = 0;
@@ -258,11 +262,19 @@ export async function createRenderer(canvas, { jointed = true } = {}) {
 		bindGroupLayouts: [bindLayout],
 	});
 
+	// The depth buffer only keeps a jointed puppet's ground shadows from darkening the ground twice where they
+	// overlap (DEPTH_STEPS in src/shader.wgsl): every other pixel of every part passes its test.
+	const DEPTH_FORMAT = "depth24plus";
 	const bgPipeline = device.createRenderPipeline({
 		layout,
 		vertex: { module, entryPoint: "vs_bg" },
 		fragment: { module, entryPoint: "fs_bg", targets: [{ format }] },
 		primitive: { topology: "triangle-list" },
+		depthStencil: {
+			format: DEPTH_FORMAT,
+			depthWriteEnabled: false,
+			depthCompare: "always",
+		},
 	});
 	const partPipeline = device.createRenderPipeline({
 		layout,
@@ -297,7 +309,29 @@ export async function createRenderer(canvas, { jointed = true } = {}) {
 			],
 		},
 		primitive: { topology: "triangle-list" },
+		depthStencil: {
+			format: DEPTH_FORMAT,
+			depthWriteEnabled: true,
+			depthCompare: "less-equal",
+		},
 	});
+	let depth = null;
+	/** The depth buffer, as large as the canvas is now. */
+	function depthView() {
+		if (
+			!depth ||
+			depth.width !== canvas.width ||
+			depth.height !== canvas.height
+		) {
+			depth?.destroy();
+			depth = device.createTexture({
+				size: [canvas.width, canvas.height],
+				format: DEPTH_FORMAT,
+				usage: GPUTextureUsage.RENDER_ATTACHMENT,
+			});
+		}
+		return depth.createView();
+	}
 
 	const view = { w: 1280, h: 720, px: 1 };
 
@@ -372,6 +406,12 @@ export async function createRenderer(canvas, { jointed = true } = {}) {
 					clearValue: { r: 0.92, g: 0.88, b: 0.79, a: 1 },
 				},
 			],
+			depthStencilAttachment: {
+				view: depthView(),
+				depthClearValue: 1,
+				depthLoadOp: "clear",
+				depthStoreOp: "discard",
+			},
 		});
 		pass.setBindGroup(0, bindGroup);
 		pass.setPipeline(bgPipeline);
