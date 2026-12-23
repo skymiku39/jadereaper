@@ -17,7 +17,7 @@
 // cuts overlap, the bone with the higher `z` keeps the ink and the lower one keeps plain paper there, so nothing
 // shows a hole when the upper piece moves away. A key turns its bone about its pivot (`rot`, degrees, clockwise),
 // shifts it (`x`, `y`) and scales it (`sx`, `sy`), and eases into the next key (`ease`). `fps` above 0 holds each
-// pose like stop motion; `flat` is how much of the rig's old whole-puppet poses (tilt, squash, the waddle) stays;
+// pose for that share of a second, like stop motion; `flat` is how much of the rig's old whole-puppet poses (tilt, squash, the waddle) stays;
 // `seams` is "cut" (the rest bone and every piece with a `tab` has its own paper margin, the default) or "joined"
 // (only the drawing's outline does).
 //
@@ -43,7 +43,7 @@ export const CLIPS = [
 /** What each clip is for and how the game times it. */
 export const CLIP_ABOUT = {
 	idle: "Standing still. Loops, in seconds.",
-	walk: "Moving. Loops; one loop is two steps, at the character's own step rate.",
+	walk: "Moving. Loops, in seconds; one loop is two steps.",
 	windup:
 		"Charging a skill or winding up an attack. Stretched over however long that takes.",
 	strike:
@@ -369,7 +369,13 @@ export function sendRigs(core, rigs, clear = []) {
 	if (!core.jr_rig_begin) return;
 	for (const id of clear) core.jr_rig_clear(id);
 	for (const r of rigs ?? []) {
-		core.jr_rig_begin(r.rig, r.host, r.preset.fps ?? 0, r.preset.flat ?? 0);
+		core.jr_rig_begin(
+			r.rig,
+			r.host,
+			r.preset.fps ?? 0,
+			r.preset.flat ?? 0,
+			r.preset.seams === "joined" ? 1 : 0,
+		);
 		for (const b of r.bones)
 			core.jr_rig_bone(
 				r.rig,

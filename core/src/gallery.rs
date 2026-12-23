@@ -186,7 +186,8 @@ impl Game {
                     0.0,
                     [INK[0], INK[1], INK[2], 0.15],
                 );
-                let p3 = pose(rig, &self.sheet_pose[r], &a, gait);
+                let held = self.held_gait(r, &a, gait);
+                let p3 = pose(rig, &self.sheet_pose[r], &a, held);
                 let bones = self.bone_pose(r, &a, gait);
                 self.draw_rig(
                     rig,

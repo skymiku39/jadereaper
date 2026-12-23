@@ -18,8 +18,8 @@ pub struct Inst {
     pub hw: f32,
     pub hh: f32,
     pub rot: f32,
-    /// Part id plus `PART_SLOTS` times the line boil pose (see `Game::put`), plus `SHADOW_ONLY` or `NO_SHADOW`
-    /// for a piece of a jointed puppet.
+    /// Part id plus `PART_SLOTS` times the line boil pose (see `Game::put`), plus a flag (`NO_SHADOW` to
+    /// `EDGE_ONLY`) for a piece of a jointed puppet.
     pub part: f32,
     /// 0..1, flashes the part white when hit.
     pub flash: f32,
@@ -116,9 +116,13 @@ pub const MAX_POSES: u32 = 8;
 /// on another piece. `RECTS` and the flags in `src/shader.wgsl` must match.
 pub const SHADOW_ONLY: f32 = 2.0 * PART_SLOTS * MAX_POSES as f32;
 pub const NO_SHADOW: f32 = PART_SLOTS * MAX_POSES as f32;
-/// No ground shadow and no paper edge either: a piece whose seams are joined to the pieces under it, which show
-/// the puppet's edge along its outline. A cut inside the drawing then has no thickness.
+/// No ground shadow and no paper edge either: a piece cut from inside the drawing, where the pieces under it show
+/// the puppet's edge along its outline, and every piece of a puppet whose seams are joined, which draws its edges
+/// first (`EDGE_ONLY`). A cut inside the drawing then has no thickness.
 pub const NO_SHADOW_NO_EDGE: f32 = 3.0 * PART_SLOTS * MAX_POSES as f32;
+/// Only the paper's edge: the pieces of a puppet whose seams are joined draw their edges under all of the pieces,
+/// so an edge shows along the drawing's outline and never along a cut.
+pub const EDGE_ONLY: f32 = 4.0 * PART_SLOTS * MAX_POSES as f32;
 
 pub const STATE_FLOATS: usize = 64;
 

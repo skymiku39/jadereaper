@@ -34,12 +34,13 @@ struct Globals {
 // line boil pose. Parts without poses have the same rect in every pose slot.
 const PART_SLOTS = 128;
 const RECTS = 1024;     // PART_SLOTS * MAX_POSES
-// Past the rects, the part carries a flag for a piece of a jointed puppet (NO_SHADOW and SHADOW_ONLY in
+// Past the rects, the part carries a flag for a piece of a jointed puppet (NO_SHADOW to EDGE_ONLY in
 // core/src/defs.rs): 1 draws everything but its ground shadow, 2 only its ground shadow, 3 neither its ground
-// shadow nor its paper edge.
+// shadow nor its paper edge, 4 only its paper edge.
 const NO_SHADOW = 1;
 const SHADOW_ONLY = 2;
 const NO_SHADOW_NO_EDGE = 3;
+const EDGE_ONLY = 4;
 
 struct PartRects {
   uv: array<vec4f, RECTS>,   // atlas rect per part id and pose (x, y, w, h); w = 0 means no image
@@ -386,7 +387,7 @@ struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) p: vec2f,                         // part space (x right, y down), mirrored by facing
   @location(1) @interpolate(flat) half: vec2f,
-  @location(2) @interpolate(flat) misc: vec4f,   // shadow (1) or sheet (0), part, flash, seed
+  @location(2) @interpolate(flat) misc: vec4f,   // shadow (1), edge (2) or sheet (0), part, flash, seed
   @location(3) @interpolate(flat) color: vec4f,
   @location(4) side: vec2f,                      // facing (> 0 the front shows), brightness from the light
   @location(5) under: vec2f,                     // for a shadow: the sheet's own part-space point over this pixel
@@ -491,12 +492,14 @@ fn vs(@builtin(vertex_index) vi: u32,
       o.under = vec2f((l.x + dl.x) * flip, l.y + dl.y);
     }
     // Flat parts cast no shadow, and a jointed puppet's pieces cast theirs from their shadow-only copies.
-    if (isFlat(slot % PART_SLOTS) || flag == NO_SHADOW || flag == NO_SHADOW_NO_EDGE) { w = vec2f(1e6); }
+    if (isFlat(slot % PART_SLOTS) || (flag != 0 && flag != SHADOW_ONLY)) { w = vec2f(1e6); }
   } else {
     w.y -= lift;
     // Flat ink has no thickness, and a thickness of zero draws no edge.
     if (is_edge && (G.thick <= 0.0 || isFlat(slot % PART_SLOTS))) { w = vec2f(1e6); }
-    if (flag == SHADOW_ONLY || (is_edge && flag == NO_SHADOW_NO_EDGE)) { w = vec2f(1e6); }
+    if (flag == SHADOW_ONLY || (is_edge && flag == NO_SHADOW_NO_EDGE) || (!is_edge && flag == EDGE_ONLY)) {
+      w = vec2f(1e6);
+    }
   }
   let ndc = (w - G.cam) / (G.view * 0.5);
   o.pos = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
@@ -532,6 +535,28 @@ fn rimless(t: vec4f) -> vec4f {
   let m = rimOf(t);
   let a = t.a - m;
   return vec4f(min((t.rgb - m * RIM) / max(a, 0.004), vec3f(1.0)), a);
+}
+
+// How much of a jointed piece's image casts a ground shadow. Pieces overlap, and each casts its own see-through
+// shadow, so paper that only lies under or over another piece (a tab at a pin, the body's paper behind a face) must
+// cast none, or the overlap would be darker. The bake (src/characters.js) marks that paper with an alpha of 254 of
+// 255: opaque to everything else, and clear here. The mark is read from the texels themselves, before they are
+// blended: between two texels every level of alpha turns up, and 254 among them. A texel that is part clear is the
+// soft edge of the margin or of marked paper (a piece's own paper always meets its margin or a hard cut), so it casts
+// none either.
+fn ownTexel(at: vec2i) -> f32 {
+  let t = textureLoad(atlas, at, 0);
+  return select(0.0, max(t.a - rimOf(t), 0.0), t.a * 255.0 > 254.5);
+}
+fn ownCover(rect: vec4f, q: vec2f) -> f32 {
+  if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) { return 0.0; }
+  let at = (rect.xy + q * vec2f(rect.z, abs(rect.w))) * vec2f(textureDimensions(atlas)) - 0.5;
+  let i = vec2i(floor(at));
+  let f = at - floor(at);
+  return mix(
+    mix(ownTexel(i), ownTexel(i + vec2i(1, 0)), f.x),
+    mix(ownTexel(i + vec2i(0, 1)), ownTexel(i + vec2i(1, 1)), f.x),
+    f.y);
 }
 
 // How much of a cutout part's paper, its shape and white margin, covers part-space point p.
@@ -583,8 +608,9 @@ fn paperColor(i: VOut) -> vec4f {
     // see-through (a flickering player), take out the part the sheet's paper would have covered.
     var sh = 0.0;
     if (rect.z > 0.0) {
-      let t = img(rect, i.p / h * 0.5 + 0.5);
-      sh = select(t.a, rimless(t).a, rimmed(rect));
+      // The pieces of a jointed puppet carry their margin and marks; any other part's alpha is what it says.
+      let q = i.p / h * 0.5 + 0.5;
+      if (rimmed(rect)) { sh = ownCover(rect, q); } else { sh = img(rect, q).a; }
     } else {
       sh = smoothstep(3.0, -3.0, shape(part, i.p, h, seed).d - G.margin);
     }

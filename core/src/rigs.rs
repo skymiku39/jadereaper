@@ -7,7 +7,9 @@
 
 use crate::anim::*;
 use crate::bones::{Bone, BonePose, MAX_BONES};
-use crate::defs::{orient, Sheet, NO_SHADOW, NO_SHADOW_NO_EDGE, ROLL_TIME, SHADOW_ONLY, SHEET_PAD};
+use crate::defs::{
+    orient, Sheet, EDGE_ONLY, NO_SHADOW, NO_SHADOW_NO_EDGE, ROLL_TIME, SHADOW_ONLY, SHEET_PAD,
+};
 use crate::game::Game;
 
 /// One paper part of a rig, placed relative to the ground point with the character facing right.
@@ -314,17 +316,26 @@ const MAX_RIG_PARTS: usize = 16 + MAX_BONES;
 /// less than the one layer of the part they stand in for.
 const BONE_LAYER: f32 = 1.0 / (MAX_BONES as f32 + 1.0);
 
+/// The part a jointed puppet's pieces stand in for, as it would be placed: its centre, half height and rotation.
+#[derive(Clone, Copy)]
+struct Host {
+    x: f32,
+    y: f32,
+    hh: f32,
+    rot: f32,
+}
+
 /// One part placed for drawing, before it is sorted by depth.
 #[derive(Clone, Copy, Default)]
 struct Placed {
     depth: f32,
-    /// A bone's place among the pieces of its part (0 for anything else), and where that part stands: a
-    /// jointed puppet's pieces are one sheet, so they are ordered against the rest of the puppet as that part is.
+    /// A bone's place among the pieces of its part (0 for anything else), and that part: a jointed puppet's pieces
+    /// are one sheet, so they are ordered against the rest of the puppet, and bend, as that part does.
     piece: f32,
-    anchor: Option<(f32, f32)>,
+    host: Option<Host>,
     /// A piece that shows no paper edge (`Bone::edge`).
     edgeless: bool,
-    /// Extra lean and bend from the puppet's bow at this part.
+    /// Its bend, and its lean on top of the whole puppet's.
     lean: f32,
     bend: f32,
     /// Towards the camera from the ground point, without the layer: what the shader fades by.
@@ -364,12 +375,12 @@ impl Game {
                 for (slot, b) in bones.iter_mut().zip(&sk.bones) {
                     *slot = Some(*b);
                 }
-                jointed = Some((sk.host, sk.flat.clamp(0.0, 1.0), at));
+                jointed = Some((sk.host, sk.flat.clamp(0.0, 1.0), sk.joined, at));
             }
         }
         // The bones move the body themselves, so the rig's own whole-puppet pose is turned down.
         let pose = match jointed {
-            Some((_, keep, _)) => Pose::REST.mix(&p3.flat, keep),
+            Some((_, keep, ..)) => Pose::REST.mix(&p3.flat, keep),
             None => p3.flat,
         };
         let (f, s) = (look.face, look.scale);
@@ -410,13 +421,6 @@ impl Game {
                     // Out in front and swinging, on top of the body.
                     let (ox, oy) = (f * 12.0 * s + pose.dx * f, -42.0 * s + pose.dy);
                     held = Some(Placed {
-                        depth: 0.0,
-                        piece: 0.0,
-                        anchor: None,
-                        edgeless: false,
-                        lean: 0.0,
-                        bend: 0.0,
-                        z: 0.0,
                         x: ox,
                         y: oy,
                         hw: p.hw * s * f,
@@ -425,11 +429,12 @@ impl Game {
                         part: p.part,
                         seed,
                         color,
+                        ..Placed::default()
                     });
                     continue;
                 }
             }
-            if let Some((_, _, at)) = jointed.filter(|j| j.0 == p.part) {
+            if let Some((.., at)) = jointed.filter(|j| j.0 == p.part) {
                 // The bones stand in for this part: each piece where its clip puts it, about the part's centre.
                 // They share one seed, so the whole drawing boils together and lines meet across the cuts.
                 for (b, m) in bones.iter().zip(&at) {
@@ -448,14 +453,13 @@ impl Game {
                     placed[n] = Placed {
                         depth: k as f32,
                         piece: b.order * BONE_LAYER,
-                        anchor: Some((
-                            hx * c - hy * sn + pose.dx * f,
-                            hx * sn + hy * c - pivot + pose.dy,
-                        )),
+                        host: Some(Host {
+                            x: hx * c - hy * sn + pose.dx * f,
+                            y: hx * sn + hy * c - pivot + pose.dy,
+                            hh: p.hh * s * pose.sy,
+                            rot: p.rot * f + tilt,
+                        }),
                         edgeless: !b.edge,
-                        lean: 0.0,
-                        bend: 0.0,
-                        z: 0.0,
                         x: ox * c - oy * sn + pose.dx * f,
                         y: ox * sn + oy * c - pivot + pose.dy,
                         hw: b.hw * wx * s * pose.sx * f,
@@ -464,6 +468,7 @@ impl Game {
                         part: b.part,
                         seed,
                         color,
+                        ..Placed::default()
                     };
                     n += 1;
                 }
@@ -473,12 +478,6 @@ impl Game {
             let (rx, ry) = (ox * c - oy * sn, ox * sn + oy * c);
             placed[n] = Placed {
                 depth: k as f32,
-                piece: 0.0,
-                anchor: None,
-                edgeless: false,
-                lean: 0.0,
-                bend: 0.0,
-                z: 0.0,
                 x: rx + pose.dx * f,
                 y: ry - pivot + pose.dy,
                 hw: p.hw * s * pose.sx * f,
@@ -487,6 +486,7 @@ impl Game {
                 part: p.part,
                 seed,
                 color,
+                ..Placed::default()
             };
             n += 1;
         }
@@ -525,71 +525,102 @@ impl Game {
             // The shader bends a sheet by the angle from its middle to its quad's edge (half height plus its pad);
             // bowing back curves both edges away from the camera.
             q.bend = -kappa * (q.hh.abs() + SHEET_PAD);
+            match q.host {
+                None => q.bend += sheet.bend,
+                // A piece takes the pose's bend as the sheet it was cut from would: the share of the bend its own
+                // height spans, and the lean that sheet has at the piece's middle. (`sheetNormal` in the shader:
+                // above its middle, a sheet bent towards the camera leans forward.) So the light falls on the
+                // pieces as on one sheet.
+                Some(h) => {
+                    let top = h.hh.abs() + SHEET_PAD;
+                    let below = (q.y - h.y) * h.rot.cos() - (q.x - h.x) * h.rot.sin();
+                    q.bend += sheet.bend * (q.hh.abs() + SHEET_PAD) / top;
+                    // The turn carries a bend round with the sheet but not a lean, so from behind it goes the other
+                    // way.
+                    let side = 1f32.copysign(sheet.turn.cos());
+                    q.lean += side * sheet.bend * below / top;
+                }
+            }
             let (x, y, z) = orient([q.x, y0, z0], sheet.turn, sheet.lean);
             q.z = z;
-            // A bone is ordered with the part it stands in for, then among that part's pieces by its place in
-            // the stack, which the turn reverses when the puppet shows its back.
-            let (ax, ay) = q.anchor.unwrap_or((q.x, q.y));
+            // A bone is ordered with the part it stands in for, which the turn puts behind the parts it was in front
+            // of when the puppet shows its back. Among that part's pieces it keeps its place in the stack on both
+            // sides: the pieces are one drawing, and the back shows all of its lines through the paper, where a
+            // reversed stack would lay the rest piece's plain paper over the face.
+            let (ax, ay) = q.host.map_or((q.x, q.y), |h| (h.x, h.y));
             let (ay, az) = bow(ay);
             q.depth = orient([ax, ay, az + q.depth * LAYER], sheet.turn, sheet.lean).2
-                + orient([0.0, 0.0, q.piece * LAYER], sheet.turn, sheet.lean).2;
+                + orient([0.0, 0.0, q.piece * LAYER], sheet.turn, sheet.lean)
+                    .2
+                    .abs();
             q.x = x;
             q.y = y;
         }
-        // Back to front; a stable insertion sort, since rigs have a handful of parts.
+        // Back to front; a stable insertion sort, since rigs have a handful of parts. Two pieces go by their place in
+        // the stack itself, because edge-on or lying down their depths are too close to tell apart.
+        let over = |a: &Placed, b: &Placed| match (a.host, b.host) {
+            (Some(_), Some(_)) => a.piece > b.piece,
+            _ => a.depth > b.depth,
+        };
         for i in 1..n {
             let mut j = i;
-            while j > 0 && placed[j - 1].depth > placed[j].depth {
+            while j > 0 && over(&placed[j - 1], &placed[j]) {
                 placed.swap(j - 1, j);
                 j -= 1;
             }
         }
         let reach = rig.height() * s;
+        let placed = &placed[..n];
+        let Some((_, _, joined, _)) = jointed else {
+            for q in placed {
+                self.put_rig_sheet(q, look, sheet, reach, 0.0);
+            }
+            return;
+        };
         // A jointed puppet's pieces overlap, so every piece's ground shadow is drawn before any piece: no
         // piece's shadow falls on another, and the puppet's shadow is the one its whole drawing would cast.
-        let passes: &[f32] = if jointed.is_some() {
-            &[SHADOW_ONLY, NO_SHADOW]
-        } else {
-            &[0.0]
-        };
-        for &flag in passes {
-            self.put_rig_sheets(&placed[..n], look, sheet, reach, flag);
-        }
-        self.part_flag = 0.0;
-    }
-
-    fn put_rig_sheets(
-        &mut self,
-        placed: &[Placed],
-        look: Look,
-        sheet: Sheet,
-        reach: f32,
-        flag: f32,
-    ) {
         for q in placed {
-            self.part_flag = if flag == NO_SHADOW && q.edgeless {
+            self.put_rig_sheet(q, look, sheet, reach, SHADOW_ONLY);
+        }
+        // Joined pieces are one sheet, so their paper edges go under all of them (just before the first, so a part
+        // behind the puppet stays behind its edge too) and none shows along a cut. Cut pieces each keep their own.
+        let mut edges = joined;
+        for q in placed {
+            if q.host.is_some() && edges {
+                edges = false;
+                for e in placed.iter().filter(|e| e.host.is_some() && !e.edgeless) {
+                    self.put_rig_sheet(e, look, sheet, reach, EDGE_ONLY);
+                }
+            }
+            let flag = if q.edgeless || (joined && q.host.is_some()) {
                 NO_SHADOW_NO_EDGE
             } else {
-                flag
+                NO_SHADOW
             };
-            self.put_sheet(
-                look.x + q.x,
-                look.y + q.y,
-                q.hw,
-                q.hh,
-                q.rot,
-                q.part,
-                look.flash,
-                q.seed,
-                q.color,
-                Sheet {
-                    lean: sheet.lean + q.lean,
-                    bend: sheet.bend + q.bend,
-                    ..sheet
-                },
-                (q.z, reach),
-            );
+            self.put_rig_sheet(q, look, sheet, reach, flag);
         }
+    }
+
+    fn put_rig_sheet(&mut self, q: &Placed, look: Look, sheet: Sheet, reach: f32, flag: f32) {
+        self.part_flag = flag;
+        self.put_sheet(
+            look.x + q.x,
+            look.y + q.y,
+            q.hw,
+            q.hh,
+            q.rot,
+            q.part,
+            look.flash,
+            q.seed,
+            q.color,
+            Sheet {
+                lean: sheet.lean + q.lean,
+                bend: q.bend,
+                ..sheet
+            },
+            (q.z, reach),
+        );
+        self.part_flag = 0.0;
     }
 }
 
@@ -1007,9 +1038,20 @@ mod tests {
     }
 
     fn drawn_jointed(edge: bool, pose: crate::bones::BonePose) -> Vec<Inst> {
+        drawn_held(edge, false, pose, Sheet::FLAT)
+    }
+
+    /// The jointed puppet, its seams cut or joined, held in 3D.
+    fn drawn_held(
+        edge: bool,
+        joined: bool,
+        pose: crate::bones::BonePose,
+        sheet: Sheet,
+    ) -> Vec<Inst> {
         let (mut game, _) = jointed(edge);
+        game.skeletons[RG_PLAYER].as_mut().unwrap().joined = joined;
         game.inst.clear();
-        let mut l = look(Sheet::FLAT);
+        let mut l = look(sheet);
         l.bones = Some((RG_PLAYER, pose));
         game.draw_rig(&RIGS[RG_PLAYER], REST, l);
         game.inst.clone()
@@ -1104,7 +1146,104 @@ mod tests {
     }
 
     #[test]
-    fn a_joined_piece_shows_no_paper_edge() {
+    fn a_puppets_pieces_keep_their_order_on_the_back() {
+        use crate::bones::{Affine, MAX_BONES};
+        let order = |turn, lean| -> Vec<f32> {
+            let sheet = Sheet {
+                turn,
+                lean,
+                ..Sheet::FLAT
+            };
+            drawn_held(true, false, [Affine::ID; MAX_BONES], sheet)
+                .iter()
+                .filter(|i| flag(i) == 1.0)
+                .map(|i| i.part % PART_SLOTS)
+                .collect()
+        };
+        let pieces = |v: &[f32]| -> Vec<f32> {
+            v.iter()
+                .copied()
+                .filter(|&p| p == P_PLAYER_BONE_0 || p == P_PLAYER_BONE_1)
+                .collect()
+        };
+        let front = order(0.0, 0.0);
+        for (turn, lean) in [
+            (PI, 0.0),
+            (PI, 0.4),
+            (2.5, 0.0),
+            (FRAC_PI_2, 0.0),
+            (0.0, FRAC_PI_2),
+        ] {
+            let v = order(turn, lean);
+            assert_eq!(pieces(&v), [P_PLAYER_BONE_0, P_PLAYER_BONE_1], "{turn}");
+        }
+        // The puppet's other parts still swap sides round them: the scythe is behind the body from the front and
+        // in front of it from the back, and the pieces stay together.
+        let at = |v: &[f32], part| v.iter().position(|&p| p == part).unwrap();
+        let back = order(PI, 0.0);
+        assert!(at(&front, P_SCYTHE) < at(&front, P_PLAYER_BONE_0));
+        assert!(at(&back, P_SCYTHE) > at(&back, P_PLAYER_BONE_1));
+        assert_eq!(at(&back, P_PLAYER_BONE_1), at(&back, P_PLAYER_BONE_0) + 1);
+    }
+
+    #[test]
+    fn joined_pieces_draw_their_edges_under_all_of_them() {
+        use crate::bones::{Affine, MAX_BONES};
+        let v = drawn_held(true, true, [Affine::ID; MAX_BONES], Sheet::FLAT);
+        let of = |part: f32| -> Vec<f32> {
+            v.iter()
+                .filter(|i| i.part % PART_SLOTS == part)
+                .map(flag)
+                .collect()
+        };
+        // Shadow, then edge, then the sheet without either.
+        assert_eq!(of(P_PLAYER_BONE_0), [2.0, 4.0, 3.0]);
+        assert_eq!(of(P_PLAYER_BONE_1), [2.0, 4.0, 3.0]);
+        let last_edge = v.iter().rposition(|i| flag(i) == 4.0).unwrap();
+        let first_sheet = v.iter().position(|i| flag(i) == 3.0).unwrap();
+        assert!(last_edge < first_sheet);
+        // A part that is not a piece keeps its edge with its sheet.
+        assert_eq!(of(P_SCYTHE), [2.0, 1.0]);
+        // A piece from inside the drawing has no edge at all.
+        let v = drawn_held(false, true, [Affine::ID; MAX_BONES], Sheet::FLAT);
+        let flags: Vec<f32> = v
+            .iter()
+            .filter(|i| i.part % PART_SLOTS == P_PLAYER_BONE_1)
+            .map(flag)
+            .collect();
+        assert_eq!(flags, [2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_puppets_pieces_bend_as_one_sheet() {
+        use crate::bones::{Affine, MAX_BONES};
+        for turn in [0.0, PI] {
+            let bent = Sheet {
+                turn,
+                bend: 0.5,
+                ..Sheet::FLAT
+            };
+            let v = drawn_held(true, true, [Affine::ID; MAX_BONES], bent);
+            let of = |part: f32| *v.iter().find(|i| i.part % PART_SLOTS == part).unwrap();
+            let (rest, pinned) = (of(P_PLAYER_BONE_0), of(P_PLAYER_BONE_1));
+            // As big as the host, a piece bends and leans as the host does.
+            assert!((rest.bend - 0.5).abs() < 1e-5 && rest.lean.abs() < 1e-5);
+            // Where both cover the sheet, their normals agree: the angle of the bend at a height `y` below the
+            // host's middle, on each piece from its own middle.
+            let angle = |i: &Inst, y: f32| {
+                let side = turn.cos();
+                side * i.lean + i.bend * (y - (i.y - rest.y)) / (i.hh + SHEET_PAD)
+            };
+            for y in [-30.0, -20.0, -10.0] {
+                assert!((angle(&rest, y) - angle(&pinned, y)).abs() < 1e-3);
+            }
+            // The other parts take the whole bend, as they always did.
+            assert_eq!(of(P_SCYTHE).bend, 0.5);
+        }
+    }
+
+    #[test]
+    fn a_piece_from_inside_the_drawing_shows_no_paper_edge() {
         use crate::bones::{Affine, MAX_BONES};
         let v = drawn_jointed(false, [Affine::ID; MAX_BONES]);
         let flags: Vec<f32> = v

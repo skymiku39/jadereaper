@@ -28,7 +28,6 @@ import { RIGS } from "./content.js";
 import {
 	bonePart,
 	boneRegions,
-	cutBounds,
 	loadRigs,
 	orderBones,
 	presetOf,
@@ -106,7 +105,7 @@ export const boilOf = (character, boil = BOIL) => ({
 
 const INK = "#2b2622";
 const PAPER = "#fffdf6";
-/** The colour a joined piece's paper margin is painted in (RIM in shader.wgsl): full red, no blue. */
+/** The colour a piece's paper margin is painted in (RIM in shader.wgsl): full red, no blue. */
 const RIM = "#fffd00";
 
 /** Width and height, in world units, of the box the core draws each part in at size 1 (core/src/game.rs and defs.rs). */
@@ -246,41 +245,36 @@ function clipTo(ctx, region, { x0, y0, w, h }) {
 	}
 }
 
-/**
- * Draw one pose of a part into a new canvas: shaped like its box, or for a bone's piece (`piece`: its `cell`
- * `[x0, y0, x1, y1]` in the drawing's units and its `region`) just that cell, with only what the bone carries.
- */
-function bakePose(part, pi, pose, fit, bake, boil, mirror = false, piece) {
-	const { world, lineW, amp, box, boxW, boxH } = fit;
-	const s = world * bake.texels;
-	const canvas = document.createElement("canvas");
-	const ctx = canvas.getContext("2d");
-	if (piece) {
-		const [x0, y0, x1, y1] = piece.cell;
-		canvas.width = Math.max(1, Math.round((x1 - x0) * s));
-		canvas.height = Math.max(1, Math.round((y1 - y0) * s));
-		ctx.setTransform(
-			mirror ? -s : s,
-			0,
-			0,
-			s,
-			mirror ? x1 * s : -x0 * s,
-			-y0 * s,
-		);
-	} else {
-		canvas.width = Math.round(boxW * bake.texels);
-		canvas.height = Math.round(boxH * bake.texels);
-		// Mirrored about the box's middle, where the drawing is centred.
-		const tx = ((box.bw - box.w) / 2 - box.x0) * s;
-		ctx.setTransform(
-			mirror ? -s : s,
-			0,
-			0,
-			s,
-			mirror ? canvas.width - tx : tx,
-			(box.bh - box.h - box.y0) * s,
-		);
-	}
+/** How often closed outlines wind round a point: `[winding, crossings]`, for the two fill rules. */
+function windings(loops, [x, y]) {
+	let wind = 0,
+		cross = 0;
+	for (const loop of loops)
+		for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+			const ay = loop[j][1],
+				by = loop[i][1];
+			if (ay > y === by > y) continue;
+			const ax = loop[j][0];
+			if (ax + ((y - ay) / (by - ay)) * (loop[i][0] - ax) <= x) continue;
+			cross++;
+			wind += by > ay ? 1 : -1;
+		}
+	return [wind, cross];
+}
+const inEvenOdd = (loops, p) => windings(loops, p)[1] % 2 === 1;
+/** Whether a hole of a region (an outline taken out apart from a disc) leaves a point out. */
+const holed = ({ loop, at, r }, p) =>
+	windings([loop], p)[0] !== 0 &&
+	!(r > 0 && Math.hypot(p[0] - at[0], p[1] - at[1]) < r);
+/** Whether a point lies in a bone's region: the same as what `clipTo` leaves. */
+const inRegion = (region, p) =>
+	(region.all || windings(region.add, p)[0] !== 0) &&
+	!region.cut.some((loop) => inEvenOdd([loop], p)) &&
+	!(region.hole ?? []).some((h) => holed(h, p));
+
+/** The lines of a part in one boil pose, wobbled: its paper fills, its ink fills, and its strokes with their widths. */
+function poseLines(part, pi, pose, fit, boil) {
+	const { lineW, amp } = fit;
 	// Variant 0 is the boil the game always had; each other variant shifts every seed to new poses.
 	const v = boil.variant * 8;
 	const seed = (kind, i) => boilSeed(kind, i, pose + v, pi);
@@ -295,108 +289,518 @@ function bakePose(part, pi, pose, fit, bake, boil, mirror = false, piece) {
 	});
 	const line = (l, closed, kind, i, a) =>
 		jitter(l, closed, seed(kind, i), a, boil, loop(kind, i));
-
-	// A bone's piece: its paper fill reaches under the pieces above it, its ink stops at their cuts. A piece that
-	// carries its margin (`rim`) has its paper cut afterwards instead, with a hard edge (see below).
-	const hard =
-		piece?.rim > 0 &&
-		(!piece.region.paper.all ||
-			piece.region.paper.cut.length > 0 ||
-			(piece.region.paper.hole ?? []).length > 0);
-	if (piece) {
-		ctx.save();
-		if (!hard) clipTo(ctx, piece.region.paper, box);
-	}
-	const paperPath = () => {
-		ctx.beginPath();
-		part.paper.forEach((l, i) => {
-			curve(ctx, line(l, true, 1, i, amp * boil.fill), true);
-		});
+	return {
+		paper: part.paper.map((l, i) => line(l, true, 1, i, amp * boil.fill)),
+		solid: part.solid.map((l, i) => line(l, true, 2, i, amp * boil.fill)),
+		strokes: part.strokes.map((st, i) => ({
+			pts: line(st.pts, st.closed, 3, i, amp),
+			closed: st.closed,
+			width: boil.width
+				? lineW *
+					Math.max(
+						0.1,
+						1 +
+							boil.width *
+								(rng(loop(4, i).seedAt(heldPose(boil, loop(3, i))))() * 2 - 1),
+					)
+				: lineW,
+		})),
 	};
-	if (piece?.rim > 0) {
-		// Joined seams: the paper margin is drawn in here, in a marker colour the shader reads as margin (`rimmed`
-		// in shader.wgsl), round the drawing's own outline, and only where the piece keeps its lines: where it
-		// reaches in under a piece above, that piece has the outline and its margin. The fill then goes over it.
-		ctx.save();
-		clipTo(ctx, piece.region.ink, box);
-		// After the clip, which makes paths of its own.
-		paperPath();
-		ctx.strokeStyle = RIM;
-		ctx.lineJoin = "round";
-		ctx.lineWidth = (piece.rim * 2) / world;
-		ctx.stroke();
-		ctx.restore();
-	}
-	paperPath();
+}
+
+/** Draw a pose's paper fill. */
+function drawPaper(ctx, lines) {
+	ctx.beginPath();
+	for (const l of lines.paper) curve(ctx, l, true);
 	ctx.fillStyle = PAPER;
 	ctx.fill("evenodd");
-	if (piece) {
-		ctx.restore();
-		if (hard) {
-			// A soft cut would leave texels that are part clear, and the atlas is not premultiplied, so the shader
-			// could not tell their colour: a pale line along every cut. So the cut is all or nothing; the pieces
-			// lie on each other's paper, so its steps do not show.
-			const mask = document.createElement("canvas");
-			mask.width = canvas.width;
-			mask.height = canvas.height;
-			const m = mask.getContext("2d");
-			m.setTransform(ctx.getTransform());
-			clipTo(m, piece.region.paper, box);
-			m.fillRect(box.x0 - box.w, box.y0 - box.h, box.w * 3, box.h * 3);
-			const px = m.getImageData(0, 0, mask.width, mask.height);
-			for (let i = 3; i < px.data.length; i += 4)
-				px.data[i] = px.data[i] >= 128 ? 255 : 0;
-			m.putImageData(px, 0, 0);
-			ctx.save();
-			ctx.setTransform(1, 0, 0, 1, 0, 0);
-			ctx.globalCompositeOperation = "destination-in";
-			ctx.drawImage(mask, 0, 0);
-			ctx.restore();
-		}
-		clipTo(ctx, piece.region.ink, box);
-	}
+}
+
+/** Draw a pose's ink: its fills, then its strokes. */
+function drawInk(ctx, lines) {
 	ctx.beginPath();
-	part.solid.forEach((l, i) => {
-		curve(ctx, line(l, true, 2, i, amp * boil.fill), true);
-	});
+	for (const l of lines.solid) curve(ctx, l, true);
 	ctx.fillStyle = INK;
 	ctx.fill("evenodd");
 	ctx.strokeStyle = INK;
 	ctx.lineCap = ctx.lineJoin = "round";
-	part.strokes.forEach((st, i) => {
-		ctx.lineWidth = boil.width
-			? lineW *
-				Math.max(
-					0.1,
-					1 +
-						boil.width *
-							(rng(loop(4, i).seedAt(heldPose(boil, loop(3, i))))() * 2 - 1),
-				)
-			: lineW;
+	for (const st of lines.strokes) {
+		ctx.lineWidth = st.width;
 		ctx.beginPath();
-		curve(ctx, line(st.pts, st.closed, 3, i, amp), st.closed);
+		curve(ctx, st.pts, st.closed);
 		ctx.stroke();
-	});
+	}
+}
+
+/** Draw one pose of a part as one sheet, into a new canvas shaped like its box. */
+function bakePose(part, pi, pose, fit, bake, boil, mirror = false) {
+	const { world, box, boxW, boxH } = fit;
+	const s = world * bake.texels;
+	const canvas = document.createElement("canvas");
+	const ctx = canvas.getContext("2d");
+	canvas.width = Math.round(boxW * bake.texels);
+	canvas.height = Math.round(boxH * bake.texels);
+	// Mirrored about the box's middle, where the drawing is centred.
+	const tx = ((box.bw - box.w) / 2 - box.x0) * s;
+	ctx.setTransform(
+		mirror ? -s : s,
+		0,
+		0,
+		s,
+		mirror ? canvas.width - tx : tx,
+		(box.bh - box.h - box.y0) * s,
+	);
+	const lines = poseLines(part, pi, pose, fit, boil);
+	drawPaper(ctx, lines);
+	drawInk(ctx, lines);
 	return canvas;
 }
 
-/** The box round what a canvas shows, in its own pixels: `[x0, y0, x1, y1]`, or null when it is empty. */
-function inked(canvas) {
-	const { width: w, height: h } = canvas;
-	const data = canvas.getContext("2d").getImageData(0, 0, w, h).data;
-	let x0 = w,
-		y0 = h,
-		x1 = -1,
-		y1 = -1;
-	for (let y = 0; y < h; y++)
-		for (let x = 0; x < w; x++)
-			if (data[(y * w + x) * 4 + 3] > 8) {
-				if (x < x0) x0 = x;
-				if (x > x1) x1 = x;
-				if (y < y0) y0 = y;
-				if (y > y1) y1 = y;
+// ---------------------------------------------------------------- the pieces of a jointed rig
+//
+// A piece's image holds its paper, its ink and its paper margin, the margin in the marker colour RIM. Whose a
+// stretch of margin is, the drawing's outline decides, not where the margin's pixels fall: the outline is sorted by
+// the regions of the pieces that can have some of it (the rest and those with a tab), and each stretch is stroked
+// whole by the piece in front there, however close to the drawing the cut runs outside it.
+//
+// All the images of a rig lie on one grid of texels (`grid`), so the pieces meet texel on texel. A `box` or a
+// `cell` below is `[x0, y0, x1, y1]` in texels of that grid, unless it says otherwise.
+
+/** How far, in texels, a joined piece's paper runs on under the pieces above it. */
+const OVERLAP = 2;
+/** How finely lines are flattened to sort them by piece, in texels. */
+const FLAT_STEP = 3;
+
+/** A new canvas for a box of the grid, set up to draw in the drawing's units, or in the grid's texels. */
+function boxCanvas(grid, [x0, y0, x1, y1], units = true, read = false) {
+	const canvas = document.createElement("canvas");
+	canvas.width = x1 - x0;
+	canvas.height = y1 - y0;
+	const ctx = canvas.getContext("2d", { willReadFrequently: read });
+	if (units) inUnits(ctx, grid, [x0, y0]);
+	else ctx.setTransform(1, 0, 0, 1, -x0, -y0);
+	return ctx;
+}
+/** Set a canvas whose corner lies at a texel of the grid to draw in the drawing's units. */
+function inUnits(ctx, { s, mirror, x0, x1, y0 }, [x, y]) {
+	const tx = mirror ? x1 * s : -x0 * s;
+	ctx.setTransform(mirror ? -s : s, 0, 0, s, tx - x, -y0 * s - y);
+}
+
+/** Which texels of a box lie in any of some regions, all or nothing: 1 or 0 for each. */
+function regionTexels(grid, box, regions) {
+	const ctx = boxCanvas(grid, box, true, true);
+	const { x0, y0, w, h } = grid.box;
+	for (const region of regions) {
+		ctx.save();
+		clipTo(ctx, region, grid.box);
+		ctx.fillRect(x0 - w, y0 - h, w * 3, h * 3);
+		ctx.restore();
+	}
+	const { data } = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+	const out = new Uint8Array(data.length / 4);
+	// Just under half, so a texel two pieces share evenly is never left to neither.
+	for (let i = 0; i < out.length; i++) out[i] = data[i * 4 + 3] >= 120 ? 1 : 0;
+	return out;
+}
+
+/** A mask of texels, `W` wide, grown by `by` texels, but only onto those of `onto`. */
+function grown(mask, W, onto, by) {
+	const near = [];
+	for (let dy = -by; dy <= by; dy++)
+		for (let dx = -by; dx <= by; dx++)
+			if ((dx || dy) && Math.hypot(dx, dy) <= by) near.push([dx, dy]);
+	const out = mask.slice();
+	const H = mask.length / W;
+	for (let y = 0, i = 0; y < H; y++)
+		for (let x = 0; x < W; x++, i++) {
+			// Only the mask's rim reaches past it.
+			if (
+				!mask[i] ||
+				(mask[i - 1] && mask[i + 1] && mask[i - W] && mask[i + W])
+			)
+				continue;
+			for (const [dx, dy] of near) {
+				const u = x + dx,
+					v = y + dy;
+				if (u >= 0 && u < W && v >= 0 && v < H && onto[v * W + u])
+					out[v * W + u] = 1;
 			}
-	return x1 < 0 ? null : [x0, y0, x1 + 1, y1 + 1];
+		}
+	return out;
+}
+
+/** A canvas for a box of the grid from one alpha (0 to 255) per texel. */
+function texelCanvas(grid, box, alpha) {
+	const ctx = boxCanvas(grid, box, false);
+	const px = ctx.createImageData(box[2] - box[0], box[3] - box[1]);
+	for (let i = 0; i < alpha.length; i++) px.data[i * 4 + 3] = alpha[i];
+	ctx.putImageData(px, 0, 0);
+	return ctx.canvas;
+}
+
+/**
+ * The parts of a piece's image that are the same in every boil pose, over `box`:
+ * - `paper`, `ink` (joined pieces only): masks of where its paper and its ink show, all or nothing. A soft cut would
+ *   leave texels that are part clear, and the atlas is not premultiplied, so the shader could not tell their colour:
+ *   a pale line along every cut. The paper runs on a little (OVERLAP) under the pieces above, and the ink a texel,
+ *   so no gap shows between two pieces that meet; neither runs over a piece below, whose lines it would cover.
+ * - `under`: an alpha of 1 (of 255) on its paper where another piece has the ink, and on the soft edge of that. The
+ *   bake takes it off, and the shader leaves paper of alpha 254 out of the piece's shadow, so paper that lies on paper
+ *   does not cast it twice.
+ * `above` lists the ink regions of the pieces in front of this one.
+ */
+function pieceMasks(grid, box, region, above, joined) {
+	const paper = regionTexels(grid, box, [region.paper]);
+	const ink = regionTexels(grid, box, [region.ink]);
+	const over = regionTexels(grid, box, above);
+	const canvas = (on, alpha) =>
+		texelCanvas(
+			grid,
+			box,
+			on.map((v) => v * alpha),
+		);
+	const W = box[2] - box[0];
+	const run = (mask, by) => grown(mask, W, over, by);
+	const papers = joined ? run(paper, OVERLAP) : paper;
+	const others = ink.map((v, i) => (!v || over[i] ? 1 : 0));
+	const under = papers.map((v, i) => v & others[i]);
+	return {
+		box,
+		paper: joined ? canvas(papers, 255) : null,
+		ink: joined ? canvas(run(ink, 1), 255) : null,
+		under: canvas(grown(under, W, others, 1), 1),
+	};
+}
+
+/** A smooth line as points close together: `steps` of them for each of its curves, which `stepsOf` picks. */
+function flatten(line, closed, steps) {
+	const { start, line: end, segs } = curveThrough(line, closed);
+	if (end) return [start, end];
+	const out = [start];
+	let [ax, ay] = start;
+	segs.forEach(([bx, by, cx, cy, dx, dy], k) => {
+		for (let j = 1; j <= steps[k]; j++) {
+			const t = j / steps[k],
+				u = 1 - t;
+			const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+			out.push([
+				a * ax + b * bx + c * cx + d * dx,
+				a * ay + b * by + c * cy + d * dy,
+			]);
+		}
+		[ax, ay] = [dx, dy];
+	});
+	// A closed line ends where it began.
+	if (closed) out.pop();
+	return out;
+}
+const stepsOf = (line, closed, step) => {
+	const { start, segs } = curveThrough(line, closed);
+	let [ax, ay] = start;
+	return segs.map(([, , , , x, y]) => {
+		const n = Math.max(1, Math.ceil(Math.hypot(x - ax, y - ay) / step));
+		[ax, ay] = [x, y];
+		return n;
+	});
+};
+
+/**
+ * How to flatten a part's lines, the same way in every pose, and which points of its ink can reach past its paper
+ * (`out`): the margin runs round the ink there, as it runs round everything a one-sheet image shows.
+ */
+function flatPlan(part, fit, step) {
+	// A stray scrap of paper smaller than the pen's mark is left out: a one-sheet image shows next to nothing of it,
+	// but a margin all round would make it a dot beside the puppet.
+	const size = (l, k) =>
+		Math.max(...l.map((p) => p[k])) - Math.min(...l.map((p) => p[k]));
+	const paper = part.paper
+		.map((l, i) => ({ i, steps: stepsOf(l, true, step) }))
+		.filter(
+			({ i }) =>
+				Math.max(size(part.paper[i], 0), size(part.paper[i], 1)) >
+				fit.lineW * 2,
+		);
+	const loops = paper.map(({ i, steps }) =>
+		flatten(part.paper[i], true, steps),
+	);
+	const near = fit.lineW / 2 + fit.amp * 2 + step / 2;
+	const reaches = (p) =>
+		loops.some((l) =>
+			l.some(
+				([x, y]) =>
+					Math.abs(x - p[0]) < near && Math.hypot(x - p[0], y - p[1]) < near,
+			),
+		) || !inEvenOdd(loops, p);
+	const plan = (line, closed) => {
+		const steps = stepsOf(line, closed, step);
+		return { steps, out: flatten(line, closed, steps).map(reaches) };
+	};
+	return {
+		paper,
+		solid: part.solid.map((l) => plan(l, true)),
+		strokes: part.strokes.map((st) => plan(st.pts, st.closed)),
+	};
+}
+
+/**
+ * The stretches of a flattened line that a piece keeps: `[{ pts, closed, ends }]`, `ends` telling for each end
+ * whether it is a cut (true) or an end of the line's own. `keeps(p)` sorts a point; `out`, when given, leaves out
+ * points for good. A stretch cut off where `under(p)` holds just past the cut runs on for `more`.
+ */
+function stretches(pts, closed, keeps, { out, under, more = 0 } = {}) {
+	const n = pts.length;
+	const on = pts.map((p, i) => (!out || out[i]) && keeps(p));
+	if (closed && on.every(Boolean)) return [{ pts, closed: true, ends: [] }];
+	const first = closed ? on.indexOf(false) : 0;
+	const at = (i) => (closed ? (((first + i) % n) + n) % n : i);
+	const inside = (i) => closed || (i >= 0 && i < n);
+	// An end of a stretch, between the kept point `i` and the next one `dir` away, as points going outwards.
+	const end = (i, dir) => {
+		const j = i + dir;
+		if (!inside(j) || (out && !out[at(j)])) return { pts: [], cut: false };
+		let a = pts[at(i)],
+			b = pts[at(j)];
+		for (let k = 0; k < 10; k++) {
+			const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+			if (keeps(m)) a = m;
+			else b = m;
+		}
+		const run = [a];
+		if (more > 0 && under?.(b)) {
+			let left = more,
+				from = a;
+			for (let k = j; left > 0 && inside(k) && Math.abs(k - j) < n; k += dir) {
+				const to = pts[at(k)];
+				const d = Math.hypot(to[0] - from[0], to[1] - from[1]);
+				const u = d > left ? left / d : 1;
+				run.push([
+					from[0] + (to[0] - from[0]) * u,
+					from[1] + (to[1] - from[1]) * u,
+				]);
+				left -= d;
+				from = to;
+			}
+		}
+		return { pts: run, cut: true };
+	};
+	const runs = [];
+	for (let i = 0; i < n; i++) {
+		if (!on[at(i)]) continue;
+		const i0 = i;
+		while (i + 1 < n && on[at(i + 1)]) i++;
+		const a = end(i0, -1),
+			b = end(i, 1);
+		const mid = [];
+		for (let k = i0; k <= i; k++) mid.push(pts[at(k)]);
+		runs.push({
+			pts: [...a.pts.reverse(), ...mid, ...b.pts],
+			closed: false,
+			ends: [a.cut, b.cut],
+		});
+	}
+	return runs;
+}
+
+/** Stroke stretches of line in the margin's marker colour. An end is square where `square` says so, else round. */
+function strokeRim(ctx, runs, width, square) {
+	ctx.strokeStyle = ctx.fillStyle = RIM;
+	ctx.lineJoin = "round";
+	ctx.lineCap = "butt";
+	ctx.lineWidth = width;
+	ctx.beginPath();
+	for (const { pts, closed } of runs) {
+		pts.forEach(([x, y], i) => {
+			if (i) ctx.lineTo(x, y);
+			else ctx.moveTo(x, y);
+		});
+		if (closed) ctx.closePath();
+	}
+	ctx.stroke();
+	ctx.beginPath();
+	for (const { pts, ends } of runs)
+		ends.forEach((cut, i) => {
+			if (cut && square) return;
+			const [x, y] = i ? pts[pts.length - 1] : pts[0];
+			ctx.moveTo(x + width / 2, y);
+			ctx.arc(x, y, width / 2, 0, Math.PI * 2);
+		});
+	ctx.fill();
+}
+
+/** The edges a cut piece's paper has inside the drawing: its cut, or the rest's cuts and the tabs left in them. */
+function cutEdges(region, paper, step) {
+	const { add, hole = [] } = region.paper;
+	const split = (loop) =>
+		loop.flatMap((p, i) => {
+			const q = loop[(i + 1) % loop.length];
+			const n = Math.max(
+				1,
+				Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step),
+			);
+			return Array.from({ length: n }, (_, k) => [
+				p[0] + ((q[0] - p[0]) * k) / n,
+				p[1] + ((q[1] - p[1]) * k) / n,
+			]);
+		});
+	const disc = ({ at, r }) => {
+		const n = Math.max(12, Math.ceil((Math.PI * 2 * r) / step));
+		return Array.from({ length: n }, (_, k) => {
+			const a = (Math.PI * 2 * k) / n;
+			return [at[0] + Math.cos(a) * r, at[1] + Math.sin(a) * r];
+		});
+	};
+	const edge = (pts, self) =>
+		stretches(
+			pts,
+			true,
+			(p) =>
+				!hole.some((h) => h !== self && holed(h, p)) && inEvenOdd(paper, p),
+		);
+	return [
+		...add.flatMap((loop) => edge(split(loop))),
+		...hole.flatMap((h) => [
+			...edge(split(h.loop), h),
+			...(h.r > 0 ? edge(disc(h), h) : []),
+		]),
+	];
+}
+
+/** Draw a piece's paper margin, `rim` wide in the drawing's units, all of it: what the drawing covers comes after. */
+function drawRim(ctx, sheet, plan, piece, rim, s) {
+	const { region, joined, outer } = piece;
+	const { lines } = sheet;
+	const paper = sheet.flat;
+	// The piece keeps the outline of its own paper where no piece in front of it has it. One cut from inside the
+	// drawing never does: this piece's paper lies whole behind that one.
+	const kept = (p) =>
+		inRegion(region.paper, p) && !outer.some((r) => inRegion(r, p));
+	// A joined piece's margin has square ends that meet its neighbour's, and runs on under a piece above.
+	const joint = {
+		under: (p) => outer.some((r) => inRegion(r, p)),
+		more: joined ? sheet.lineW / 2 + OVERLAP / s : 0,
+	};
+	// The margin goes with the paper: where a piece has paper under a piece in front (the disc at a pin), it has the
+	// outline's margin there too, hidden at rest and left whole, with no nick, when the piece in front turns away.
+	const papers = (p) => inRegion(region.paper, p);
+	const flat = (l, closed, how) => flatten(l, closed, how.steps);
+	strokeRim(
+		ctx,
+		[
+			...paper.flatMap((l) => stretches(l, true, papers, joint)),
+			...lines.solid.flatMap((l, i) =>
+				stretches(flat(l, true, plan.solid[i]), true, kept, {
+					...joint,
+					out: plan.solid[i].out,
+				}),
+			),
+			...(joined ? [] : cutEdges(region, paper, 8 / s)),
+		],
+		rim * 2,
+		joined,
+	);
+	lines.strokes.forEach((st, i) => {
+		const how = plan.strokes[i];
+		if (!how.out.includes(true)) return;
+		const pts = flat(st.pts, st.closed, how);
+		const runs = stretches(pts, st.closed, kept, { ...joint, out: how.out });
+		if (runs.length) strokeRim(ctx, runs, st.width + rim * 2, true);
+	});
+}
+
+/**
+ * The whole drawing in one pose, once for all the pieces: its wobbled lines, its outline as points, and its paper,
+ * its ink and both together as images over the whole grid.
+ */
+function bakeSheet(part, pi, pose, fit, boil, grid, plan) {
+	const lines = poseLines(part, pi, pose, fit, boil);
+	lines.paper = plan.paper.map(({ i }) => lines.paper[i]);
+	const whole = [0, 0, grid.w, grid.h];
+	const [paper, ink, both] = [0, 1, 2].map(() => boxCanvas(grid, whole));
+	drawPaper(paper, lines);
+	drawInk(ink, lines);
+	both.setTransform(1, 0, 0, 1, 0, 0);
+	both.drawImage(paper.canvas, 0, 0);
+	both.drawImage(ink.canvas, 0, 0);
+	return {
+		lines,
+		lineW: fit.lineW,
+		flat: lines.paper.map((l, i) => flatten(l, true, plan.paper[i].steps)),
+		paper: paper.canvas,
+		ink: ink.canvas,
+		both: both.canvas,
+	};
+}
+
+/** Draw one pose of a bone's piece into a new canvas: `cell`, a box of the grid, with only what the bone carries. */
+function bakePiece(grid, sheet, plan, piece, cell, rim) {
+	const { region, joined, masks } = piece;
+	const mask = (ctx, op, image, [x, y] = [0, 0]) => {
+		ctx.globalCompositeOperation = op;
+		ctx.drawImage(image, x, y);
+		ctx.globalCompositeOperation = "source-over";
+	};
+	// What the piece has of the drawing: its paper, which reaches under the pieces above it, and its ink, which stops
+	// at their cuts.
+	const layer = (image, reg, hard) => {
+		const ctx = boxCanvas(grid, cell, false);
+		if (hard) {
+			ctx.drawImage(image, 0, 0);
+			mask(ctx, "destination-in", hard, masks.box);
+		} else {
+			inUnits(ctx, grid, cell);
+			clipTo(ctx, reg, grid.box);
+			ctx.setTransform(1, 0, 0, 1, -cell[0], -cell[1]);
+			ctx.drawImage(image, 0, 0);
+		}
+		return ctx;
+	};
+	const own = layer(sheet.paper, region.paper, masks.paper);
+	const ink = layer(sheet.ink, region.ink, masks.ink);
+	mask(own, "source-over", ink.canvas, cell);
+	const out = boxCanvas(grid, cell);
+	if (rim > 0) drawRim(out, sheet, plan, piece, rim, grid.s);
+	out.setTransform(1, 0, 0, 1, -cell[0], -cell[1]);
+	if (rim > 0) {
+		// The margin gives way to the drawing: a joined piece's to all of it, since past a cut it is another piece's,
+		// and a cut piece's, which lies over its neighbours, to its own share.
+		if (joined) mask(out, "destination-out", sheet.both);
+		else mask(out, "destination-out", own.canvas, cell);
+	}
+	// Added, not laid over, so a soft edge between the two stays whole.
+	mask(out, "lighter", own.canvas, cell);
+	mask(out, "destination-out", masks.under, masks.box);
+	return out.canvas;
+}
+
+/**
+ * The box round what a piece shows in one pose, in the drawing's units, or null when it shows nothing: its paper and
+ * its lines, with its margin of `rim` round those that have it.
+ */
+function shownBox(sheet, plan, { region, joined }, rim, step) {
+	const box = [Infinity, Infinity, -Infinity, -Infinity];
+	const add = ([x, y], pad) => {
+		box[0] = Math.min(box[0], x - pad);
+		box[1] = Math.min(box[1], y - pad);
+		box[2] = Math.max(box[2], x + pad);
+		box[3] = Math.max(box[3], y + pad);
+	};
+	for (const l of sheet.flat)
+		for (const p of l) if (inRegion(region.paper, p)) add(p, rim);
+	for (const { pts } of cutEdges(region, sheet.flat, step))
+		for (const p of pts) add(p, joined ? 0 : rim);
+	const ink = (line, closed, { steps, out }, width) => {
+		flatten(line, closed, steps).forEach((p, i) => {
+			if (inRegion(region.ink, p)) add(p, width / 2 + (out[i] ? rim : 0));
+		});
+	};
+	sheet.lines.solid.forEach((l, i) => {
+		ink(l, true, plan.solid[i], 0);
+	});
+	sheet.lines.strokes.forEach((st, i) => {
+		ink(st.pts, st.closed, plan.strokes[i], st.width);
+	});
+	return box[2] < box[0] ? null : box;
 }
 
 /**
@@ -407,85 +811,92 @@ function bakeBones(out, partIds, job) {
 	const { preset, part, pi, fit, mirror, bake, style } = job;
 	const { box, world } = fit;
 	const s = world * bake.texels;
-	// The drawing's bounds, with room for the paper margin when a piece carries it.
-	const edge = Math.max(0, bake.margin ?? 0) / world;
-	const bounds = (pad) => [
-		box.x0 - pad,
-		box.y0 - pad,
-		box.x0 + box.w + pad,
-		box.y0 + box.h + pad,
+	const margin = Math.max(0, bake.margin ?? 0) / world;
+	// The drawing's bounds with room for the paper margin, in whole texels.
+	const grid = { s, mirror, box, x0: box.x0 - margin, y0: box.y0 - margin };
+	grid.w = Math.ceil((box.w + margin * 2) * s);
+	grid.h = Math.ceil((box.h + margin * 2) * s);
+	grid.x1 = grid.x0 + grid.w / s;
+	// From a box in the drawing's units to one in the grid's texels, and back.
+	const texels = ([x0, y0, x1, y1]) => {
+		const [a, b] = mirror
+			? [grid.x1 - x1, grid.x1 - x0]
+			: [x0 - grid.x0, x1 - grid.x0];
+		return [
+			Math.max(0, Math.floor(a * s)),
+			Math.max(0, Math.floor((y0 - grid.y0) * s)),
+			Math.min(grid.w, Math.ceil(b * s)),
+			Math.min(grid.h, Math.ceil((y1 - grid.y0) * s)),
+		];
+	};
+	const units = ([x0, y0, x1, y1]) => [
+		mirror ? grid.x1 - x1 / s : grid.x0 + x0 / s,
+		grid.y0 + y0 / s,
+		mirror ? grid.x1 - x0 / s : grid.x0 + x1 / s,
+		grid.y0 + y1 / s,
 	];
+	const plan = flatPlan(part, fit, FLAT_STEP / s);
+	const sheets = Array.from({ length: style.poses }, (_, k) =>
+		bakeSheet(part, pi, k, fit, style, grid, plan),
+	);
 	const regions = boneRegions(preset);
+	const ordered = orderBones(preset);
 	// With no rest bone, the piece furthest back is the one every other is joined onto.
 	const zs = preset.bones.map((b) => b.z ?? 0);
 	const restZ = preset.bones.find((b) => b.rest)?.z ?? Math.min(...zs) + 1e-6;
 	// World units at drawn size 1, which is what the core's rigs are in.
 	const size = sizeOf(job.host);
 	const at = (p) => toWorld(fit, mirror, p).map((v) => v / size);
+	const hasRest = preset.bones.some((b) => b.rest);
+	const inner = (b) => hasRest && !b.rest && b.tab === undefined;
 	const bones = [];
-	for (const { bone, parent, order } of orderBones(preset)) {
+	for (const { bone, parent, order } of ordered) {
 		const i = bones.length;
 		const id = partIds[bonePart(job.rigName, i)];
 		if (id === undefined) break;
-		// Joined seams: the pieces carry the paper margin themselves (see `bakePose`), round the drawing's own
-		// outline only. A piece cut from inside the drawing (not the rest, no tab) is always joined, since a
-		// margin of its own would frame it.
+		// Joined seams: the piece has the paper margin round the drawing's own outline only, where a cut piece has it
+		// all the way round. A piece cut from inside the drawing (not the rest, no tab) is always joined, and has no
+		// margin: the paper behind it keeps the outline's, even where its cut touches the outline.
 		const joined =
 			preset.seams === "joined" || (!bone.rest && bone.tab === undefined);
-		const rim = joined ? Math.max(0, bake.margin ?? 0) : 0;
-		const whole = bounds(joined ? edge : 0);
+		const front = ordered.filter((o) => o.order > order);
+		const inks = (list) =>
+			list.map((o) => regions[preset.bones.indexOf(o.bone)].ink);
 		const piece = {
 			region: regions[preset.bones.indexOf(bone)],
-			cell: whole,
-			rim,
+			joined,
+			// The ink regions of the pieces in front of this one, and of those that can have some of the outline.
+			above: inks(front),
+			outer: inks(front.filter((o) => !inner(o.bone))),
 		};
-		// Its cut can be drawn loosely round what it carries, so find what the first pose shows and keep that,
-		// with room for the boil to move it.
-		const loose = cutBounds(bone);
-		if (loose)
-			piece.cell = [
-				Math.max(whole[0], loose[0]),
-				Math.max(whole[1], loose[1]),
-				Math.min(whole[2], loose[2]),
-				Math.min(whole[3], loose[3]),
-			];
-		let cell = piece.cell;
-		if (cell[2] - cell[0] > 0 && cell[3] - cell[1] > 0) {
-			const shown = inked(
-				bakePose(part, pi, 0, fit, bake, style, mirror, piece),
-			);
-			if (shown) {
-				const pad = fit.amp * 2 + fit.lineW + 2 / s;
-				const [x0, x1] = mirror
-					? [cell[2] - shown[2] / s, cell[2] - shown[0] / s]
-					: [cell[0] + shown[0] / s, cell[0] + shown[2] / s];
-				cell = [
-					Math.max(cell[0], x0 - pad),
-					Math.max(cell[1], cell[1] + shown[1] / s - pad),
-					Math.min(cell[2], x1 + pad),
-					Math.min(cell[3], cell[1] + shown[3] / s + pad),
-				];
-			}
-		} else {
-			// A cut that misses the drawing: a speck of clear canvas, so the bone still exists.
-			cell = [box.x0, box.y0, box.x0 + 1 / s, box.y0 + 1 / s];
-		}
-		piece.cell = cell;
-		const poses = [];
-		for (let k = 0; k < style.poses; k++)
-			poses.push(bakePose(part, pi, k, fit, bake, style, mirror, piece));
+		const rim = inner(bone) ? 0 : margin;
+		// Its cut can be drawn loosely round what it carries, so find what the first pose shows and keep that, with
+		// room for the boil. The margin can reach past the cut.
+		const seen = shownBox(sheets[0], plan, piece, rim, 8 / s);
+		const pad = fit.amp * 2 + fit.lineW * style.width * 0.5 + (OVERLAP + 1) / s;
+		const cell = seen
+			? texels([seen[0] - pad, seen[1] - pad, seen[2] + pad, seen[3] + pad])
+			: // A cut that misses the drawing: a speck of clear canvas, so the bone still exists.
+				[0, 0, 1, 1];
+		if (seen)
+			piece.masks = pieceMasks(grid, cell, piece.region, piece.above, joined);
+		const draw = (sheet, rim) =>
+			seen
+				? bakePiece(grid, sheet, plan, piece, cell, rim)
+				: boxCanvas(grid, cell).canvas;
+		const area = units(cell);
 		out.push({
 			id,
 			name: bonePart(job.rigName, i),
 			character: job.character,
 			fps: style.fps,
-			poses,
+			poses: sheets.map((sheet) => draw(sheet, rim)),
 			bone: bone.id,
-			cell,
-			rimmed: joined,
+			cell: area,
+			rimmed: true,
 		});
-		const [ax, ay] = at([cell[0], cell[1]]);
-		const [bx, by] = at([cell[2], cell[3]]);
+		const [ax, ay] = at([area[0], area[1]]);
+		const [bx, by] = at([area[2], area[3]]);
 		const [px, py] = at(bone.pivot);
 		bones.push({
 			id: bone.id,
@@ -505,11 +916,9 @@ function bakeBones(out, partIds, job) {
 				bone.rest === true ||
 				bone.tab !== undefined ||
 				(bone.z ?? 0) < restZ,
-			cell,
+			cell: area,
 			// The first drawing of its piece without the margin, for the rig editor.
-			image: rim
-				? bakePose(part, pi, 0, fit, bake, style, mirror, { ...piece, rim: 0 })
-				: poses[0],
+			image: draw(sheets[0], 0),
 		});
 	}
 	out.rigs.push({

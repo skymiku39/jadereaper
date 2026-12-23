@@ -7,6 +7,11 @@
 //! The host sends skeletons at start-up (`jr_rig_*` in `lib.rs`, from `assets/rigs/`), because which of a
 //! character's presets plays is picked there, and the rig editor (`?rig`) sends every edit. A rig without a
 //! skeleton is drawn as before. Skeletons are drawing only: nothing here reads or changes the simulation.
+//!
+//! Timing: idle, walk and hurt play in real time, a walk at its own length however fast the character steps when it
+//! is one sheet (`step_rate`). The other clips are stretched over a phase of the character's action (`clip_for`).
+//! Stop motion (`Skeleton::fps`) holds each pose for 1/fps of real time either way: a real-time clip shows its pose
+//! at the last tick (`held`), and a stretched one shows as many poses as its phase has ticks (`slot`).
 
 use crate::anim::*;
 use crate::defs::ROLL_TIME;
@@ -17,6 +22,7 @@ pub const MAX_BONES: usize = 8;
 
 // Clips, by the order the host numbers them (`CLIPS` in `src/rigs.js`).
 pub const C_IDLE: usize = 0;
+/// One loop is two steps, and takes the clip's own length.
 pub const C_WALK: usize = 1;
 /// Charging: a skill's startup, an enemy's wind-up. Stretched over the phase.
 pub const C_WINDUP: usize = 2;
@@ -115,8 +121,8 @@ pub struct Bone {
     pub py: f32,
     /// Where it lies in the stack: lower is further back.
     pub order: f32,
-    /// It shows the paper's edge. A piece joined to the ones under it does not, so a cut inside the drawing has no
-    /// thickness; the pieces under it show the puppet's edge along its outline.
+    /// It shows the paper's edge. A piece cut from inside the drawing does not: the pieces under it show the
+    /// puppet's edge along its outline.
     pub edge: bool,
 }
 
@@ -158,10 +164,13 @@ pub struct Clip {
 pub struct Skeleton {
     /// The rig part the bones stand in for.
     pub host: f32,
-    /// Poses per second, for stop motion; 0 moves smoothly.
+    /// Poses per second of real time, for stop motion; 0 moves smoothly.
     pub fps: f32,
     /// How much of the rig's own whole-puppet poses (shift, tilt, squash, the walk's waddle) stays, 0..1.
     pub flat: f32,
+    /// The pieces' seams are joined, so the puppet reads as one sheet: `draw_rig` draws every piece's paper edge
+    /// under all of the pieces, and none shows along a cut. Otherwise each piece is a cutout with its own edge.
+    pub joined: bool,
     pub bones: Vec<Bone>,
     pub clips: [Clip; N_CLIPS],
 }
@@ -199,6 +208,15 @@ fn mix(a: &Key, b: &Key, u: f32) -> Key {
 }
 
 impl Clip {
+    /// A time within the clip: wrapped round a loop, held at the ends of any other.
+    fn within(&self, t: f32) -> f32 {
+        if self.looped && self.len > 0.0 {
+            t.rem_euclid(self.len)
+        } else {
+            t.clamp(0.0, self.len.max(0.0))
+        }
+    }
+
     /// A bone's local pose at time `t` (seconds into the clip).
     pub fn sample(&self, bone: usize, t: f32) -> Key {
         let keys = match self.tracks.get(bone) {
@@ -237,21 +255,68 @@ impl Clip {
 }
 
 impl Skeleton {
-    /// Where clip `clip` puts every bone at time `t`. Parents come before their children, so one pass does it.
+    /// Where clip `clip`, playing in real time, puts every bone at time `t`: with stop motion, where it was at the
+    /// last tick.
     pub fn pose(&self, clip: usize, t: f32) -> BonePose {
+        self.place(clip, self.held(clip, t))
+    }
+
+    /// The time a clip that plays in real time shows at time `t`. Stop motion holds each pose until the next one is
+    /// due: the clip at the last tick, `t` rounded down to 1/fps.
+    pub fn held(&self, clip: usize, t: f32) -> f32 {
+        match self.clips.get(clip) {
+            Some(c) if self.fps > 0.0 => (c.within(t) * self.fps + 1e-4).floor() / self.fps,
+            _ => t,
+        }
+    }
+
+    /// The time a clip stretched over a phase shows, `k` (0..1) through a phase that really lasts `dur` seconds.
+    /// Stop motion divides the phase into as many slots of 1/fps as it lasts, at least one, and each slot shows the
+    /// clip at the slot's end. So the clip's last pose is always seen, even in a phase shorter than one tick.
+    pub fn slot(&self, clip: usize, k: f32, dur: f32) -> f32 {
+        let (k, len) = (k.clamp(0.0, 1.0), self.clips[clip].len);
+        if self.fps <= 0.0 {
+            return k * len;
+        }
+        // A record with no length (a pose held outside the game): as if the clip played in real time.
+        let dur = if dur > 0.0 { dur } else { len };
+        let n = (dur * self.fps).round().max(1.0);
+        let i = (k * n).floor().min(n - 1.0);
+        // A hair late, so a key set exactly at the slot's end has been reached despite rounding.
+        (len * ((i + 1.0) / n) + 1e-4).min(len)
+    }
+
+    /// Walk steps per second: one loop of the walk clip is two steps. `None` without a walk clip.
+    pub fn step_rate(&self) -> Option<f32> {
+        let len = self.clips[C_WALK].len;
+        (len > 0.0).then(|| 2.0 / len)
+    }
+
+    /// The walk steps that go with the pose stop motion is holding, for the whole sheet's bob, sway and tilt to
+    /// change on the same ticks as the pieces. They come round every four steps (`rigs::pose`), so only that much
+    /// is kept.
+    pub fn held_steps(&self, steps: f32) -> f32 {
+        let len = self.clips[C_WALK].len;
+        if self.fps <= 0.0 || len <= 0.0 {
+            return steps;
+        }
+        let round = (steps * 0.5).floor().rem_euclid(2.0);
+        // A hair late, so a tick on a whole step counts as that step despite rounding.
+        2.0 * (round + self.held(C_WALK, self.walk_time(steps)) / len) + 1e-3
+    }
+
+    fn walk_time(&self, steps: f32) -> f32 {
+        (steps * 0.5).rem_euclid(1.0) * self.clips[C_WALK].len
+    }
+
+    /// Where clip `clip` puts every bone at exactly time `t`. Parents come before their children, so one pass does
+    /// it.
+    pub fn place(&self, clip: usize, t: f32) -> BonePose {
         let mut out = [Affine::ID; MAX_BONES];
         let Some(c) = self.clips.get(clip) else {
             return out;
         };
-        let mut t = if c.looped && c.len > 0.0 {
-            t.rem_euclid(c.len)
-        } else {
-            t.clamp(0.0, c.len.max(0.0))
-        };
-        if self.fps > 0.0 {
-            // Stop motion: hold each pose until the next one is due.
-            t = (t * self.fps + 1e-4).floor() / self.fps;
-        }
+        let t = c.within(t);
         for (i, b) in self.bones.iter().enumerate().take(MAX_BONES) {
             let k = c.sample(i, t);
             let (cs, sn) = (k.rot.cos(), k.rot.sin());
@@ -273,26 +338,25 @@ impl Skeleton {
         out
     }
 
-    /// The clip a character's animation record calls for, and the time in it. A hit shows over standing and
-    /// walking for as long as the hurt clip lasts, since a light hit does not stop a character.
+    /// The clip a character's animation record calls for, and the time in it to show (for `place`: stop motion is
+    /// already in it). A hit shows over standing and walking for as long as the hurt clip lasts, since a light hit
+    /// does not stop a character.
     pub fn clip_for(&self, a: &Anim, g: Gait) -> (usize, f32) {
-        let stretched = |c: usize, k: f32| (c, k.clamp(0.0, 1.0) * self.clips[c].len);
+        let stretched = |c: usize, k: f32, dur: f32| (c, self.slot(c, k, dur));
+        let real = |c: usize, t: f32| (c, self.held(c, t));
         let hurt = &self.clips[C_HURT];
         let flinch = a.hit_age >= 0.0 && a.hit_age < hurt.len;
         match a.phase {
-            A_DYING => stretched(C_DIE, a.k),
-            A_STARTUP => stretched(C_WINDUP, a.k),
-            A_ACTIVE => stretched(C_STRIKE, a.k),
-            A_RECOVERY => stretched(C_RECOVER, a.k),
-            A_ROLL => stretched(C_ROLL, a.k * a.len / ROLL_TIME),
-            A_HURT | A_DOWN | A_STUNNED | A_GRABBED => (C_HURT, a.hit_age.clamp(0.0, hurt.len)),
-            _ if flinch => (C_HURT, a.hit_age),
+            A_DYING => stretched(C_DIE, a.k, a.len),
+            A_STARTUP => stretched(C_WINDUP, a.k, a.len),
+            A_ACTIVE => stretched(C_STRIKE, a.k, a.len),
+            A_RECOVERY => stretched(C_RECOVER, a.k, a.len),
+            A_ROLL => stretched(C_ROLL, a.k * a.len / ROLL_TIME, ROLL_TIME),
+            A_HURT | A_DOWN | A_STUNNED | A_GRABBED => real(C_HURT, a.hit_age.clamp(0.0, hurt.len)),
+            _ if flinch => real(C_HURT, a.hit_age),
             // One walk cycle is two steps.
-            A_WALK => (
-                C_WALK,
-                (g.steps * 0.5).rem_euclid(1.0) * self.clips[C_WALK].len,
-            ),
-            _ => (C_IDLE, g.clock),
+            A_WALK => real(C_WALK, self.walk_time(g.steps)),
+            _ => real(C_IDLE, g.clock),
         }
     }
 
@@ -507,5 +571,90 @@ mod tests {
             ..rec(A_HURT, 0.0, 0.0)
         };
         assert_eq!(s.clip_for(&held, g), (C_HURT, 0.3));
+    }
+
+    /// The times a stop-motion skeleton shows of a clip over a phase, each once, stepping in 60ths of a second.
+    fn shown(s: &Skeleton, phase: f32, dur: f32) -> Vec<f32> {
+        let mut out = vec![];
+        let frames = (dur * 60.0).round() as i32;
+        for f in 0..=frames {
+            let (_, t) = s.clip_for(&rec(phase, f as f32 / frames as f32, dur), Gait::default());
+            if out.last() != Some(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn stop_motion_divides_a_stretched_action_into_real_ticks() {
+        let mut s = doll();
+        s.fps = 8.0;
+        s.clips[C_WINDUP].len = 0.6;
+        s.clips[C_STRIKE].len = 0.3;
+        s.clips[C_ROLL].len = 0.4;
+        let near = |a: &[f32], b: &[f32]| {
+            assert_eq!(a.len(), b.len(), "{a:?}");
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-4), "{a:?}");
+        };
+        // A strike of 0.18 s has room for one pose at 8 a second: the clip's last.
+        assert_eq!(shown(&s, A_ACTIVE, 0.18), [0.3]);
+        // Shorter than a tick, too.
+        assert_eq!(shown(&s, A_ACTIVE, 0.05), [0.3]);
+        // A wind-up of 0.55 s shows four, each the end of its quarter of the clip.
+        near(&shown(&s, A_STARTUP, 0.55), &[0.15, 0.3, 0.45, 0.6]);
+        // The roll's poses share the time it moves, not its recovery.
+        near(&shown(&s, A_ROLL, ROLL_TIME * 2.0), &[0.2, 0.4]);
+        // With no length, the clip's own.
+        near(&[s.slot(C_STRIKE, 0.0, 0.0)], &[0.15]);
+        assert_eq!(s.slot(C_STRIKE, 1.0, 0.0), 0.3);
+        // A key held until the last pose shows in it.
+        s.clips[C_STRIKE].tracks[0] = vec![
+            Key {
+                ease: EASE_HOLD,
+                ..key(0.0, 0.0)
+            },
+            key(0.3, 1.0),
+        ];
+        let (c, t) = s.clip_for(&rec(A_ACTIVE, 0.1, 0.18), Gait::default());
+        assert!((s.place(c, t)[0].quad().0 - 1.0).abs() < 1e-5);
+        // Without stop motion it is stretched evenly.
+        s.fps = 0.0;
+        assert_eq!(
+            s.clip_for(&rec(A_ACTIVE, 0.5, 0.18), Gait::default()),
+            (C_STRIKE, 0.15)
+        );
+    }
+
+    #[test]
+    fn a_walk_plays_at_its_own_length() {
+        let mut s = doll();
+        assert_eq!(s.step_rate(), None);
+        s.clips[C_WALK].len = 0.6;
+        s.clips[C_WALK].looped = true;
+        let at = |s: &Skeleton, secs: f32| {
+            let steps = secs * s.step_rate().unwrap();
+            let g = Gait {
+                steps,
+                ..Gait::default()
+            };
+            (s.clip_for(&rec(A_WALK, 0.0, 0.0), g).1, s.held_steps(steps))
+        };
+        // Real time in is clip time out, round and round, and one loop is two steps.
+        assert!((at(&s, 0.25).0 - 0.25).abs() < 1e-4 && (at(&s, 1.45).0 - 0.25).abs() < 1e-4);
+        assert!((at(&s, 0.6).1 - 2.0).abs() < 1e-4);
+        // Stop motion holds it for whole ticks, and the steps the whole sheet moves by hold with it.
+        s.fps = 8.0;
+        s.clips[C_WALK].len = 0.5;
+        let (t, steps) = at(&s, 0.26);
+        assert_eq!((t, steps), at(&s, 0.37));
+        assert!((t - 0.25).abs() < 1e-5 && (steps - 1.0).abs() < 2e-3);
+        // Half way round is the off step, not the one before it.
+        assert_eq!(steps.floor(), 1.0);
+        let next = at(&s, 0.38);
+        assert!((next.0 - 0.375).abs() < 1e-5 && (next.1 - 1.5).abs() < 2e-3);
+        // The second loop's steps go on from the first's, and four steps on it all comes round again.
+        assert!((at(&s, 0.76).1 - 3.0).abs() < 2e-3);
+        assert!((at(&s, 1.26).1 - steps).abs() < 1e-5);
     }
 }

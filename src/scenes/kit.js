@@ -869,10 +869,12 @@ export function createKit(base, core) {
 		for (let i = 0; i < count; i++) {
 			const o = i * INST_FLOATS;
 			const n = i * CORE_NOTE_FLOATS;
-			// A jointed puppet's pieces come twice (core/src/defs.rs): once as only their ground shadow, which a
-			// view throws itself, and once flagged as casting none. Skip the first and drop the flag.
+			// A jointed puppet's pieces come more than once (core/src/defs.rs): as only their ground shadow (2) and,
+			// when their seams are joined, only their paper edge (4), which a view draws itself, and then as the
+			// sheet. Skip all but the sheet, and drop its flag.
 			const raw = inst[o + 5];
-			if (Math.floor(raw / PART_RECTS) === 2) continue;
+			const flag = Math.floor(raw / PART_RECTS);
+			if (flag === 2 || flag === 4) continue;
 			const part = (raw % PART_SLOTS) | 0;
 			const kind = notes[n + 2];
 			// Flat ink, and paper lying on its back, lie on the ground; the rest stands on its ground point.

@@ -163,8 +163,36 @@ impl Game {
         g: Gait,
     ) -> Option<(usize, crate::bones::BonePose)> {
         let sk = self.skeletons.get(rig)?.as_ref()?;
-        let (clip, t) = self.rig_preview[rig].unwrap_or_else(|| sk.clip_for(a, g));
-        Some((rig, sk.pose(clip, t)))
+        Some((
+            rig,
+            match self.rig_preview[rig] {
+                Some((clip, t)) => sk.pose(clip, t),
+                None => {
+                    let (clip, t) = sk.clip_for(a, g);
+                    sk.place(clip, t)
+                }
+            },
+        ))
+    }
+
+    /// Walk steps per second for a rig: a jointed one's walk clip plays at its own length, any other steps at
+    /// `rate`.
+    fn step_rate(&self, rig: usize, rate: f32) -> f32 {
+        self.skeletons
+            .get(rig)
+            .and_then(|s| s.as_ref()?.step_rate())
+            .unwrap_or(rate)
+    }
+
+    /// The gait the whole sheet moves by: a jointed rig in stop motion holds its walk's bob and tilt with its pieces.
+    pub(crate) fn held_gait(&self, rig: usize, a: &Anim, g: Gait) -> Gait {
+        match self.skeletons.get(rig) {
+            Some(Some(sk)) if a.phase == crate::anim::A_WALK => Gait {
+                steps: sk.held_steps(g.steps),
+                ..g
+            },
+            _ => g,
+        }
     }
 
     /// Move each character's drawn facing towards its real one. Turning round is a quick turn through edge-on
@@ -852,11 +880,12 @@ impl Game {
         a.face = face;
         let gait = Gait {
             clock: self.anim + e.seed * 7.0,
-            steps: self.anim * rate + e.seed * 7.0,
+            steps: self.anim * self.step_rate(k.rig, rate) + e.seed * 7.0,
             lean,
             hop: -3.0,
         };
-        let p3 = pose(rig, &self.sheet_pose[k.rig], &a, gait);
+        let held = self.held_gait(k.rig, &a, gait);
+        let p3 = pose(rig, &self.sheet_pose[k.rig], &a, held);
         let bones = self.bone_pose(k.rig, &a, gait);
         let mut y = e.y;
         if e.kind == K_DRAGON && e.phase == Phase::Windup && mv.special == Special::Dive {
@@ -1042,7 +1071,7 @@ impl Game {
             _ => None,
         };
         let (steps, lean, hop) = if p.moving {
-            (p.walk * 9.0, 0.10, -3.0)
+            (p.walk * self.step_rate(RG_PLAYER, 9.0), 0.10, -3.0)
         } else {
             (self.anim * 2.0, 0.0, -1.5)
         };
@@ -1055,7 +1084,8 @@ impl Game {
             lean,
             hop,
         };
-        let p3 = pose(&RIGS[RG_PLAYER], &self.sheet_pose[RG_PLAYER], &a, gait);
+        let held = self.held_gait(RG_PLAYER, &a, gait);
+        let p3 = pose(&RIGS[RG_PLAYER], &self.sheet_pose[RG_PLAYER], &a, held);
         let bones = self.bone_pose(RG_PLAYER, &a, gait);
         let s = self.draw_scale[0];
         let shadow = [INK[0], INK[1], INK[2], 0.22];

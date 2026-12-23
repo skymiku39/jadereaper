@@ -177,15 +177,17 @@ pub extern "C" fn jr_set_comic(field: u32, value: f32) {
 }
 
 /// Start a rig's jointed puppet (`bones.rs`), replacing any it had: its bones stand in for the rig's part `host`,
-/// it moves at `fps` poses a second (0: smoothly), and keeps `flat` (0..1) of the rig's own whole-puppet poses.
+/// it moves at `fps` poses a second (0: smoothly), keeps `flat` (0..1) of the rig's own whole-puppet poses, and its
+/// pieces are `joined` into one sheet (1) or cut apart, each with its own paper edge (0).
 /// Follow with `jr_rig_bone` for each bone, parents first, then `jr_rig_clip` and `jr_rig_key`. Drawing only.
 #[no_mangle]
-pub extern "C" fn jr_rig_begin(rig: u32, host: u32, fps: f32, flat: f32) {
+pub extern "C" fn jr_rig_begin(rig: u32, host: u32, fps: f32, flat: f32, joined: u32) {
     if let Some(s) = g().skeletons.get_mut(rig as usize) {
         *s = Some(bones::Skeleton {
             host: host as f32,
             fps: if fps.is_finite() { fps.max(0.0) } else { 0.0 },
             flat: if flat.is_finite() { flat } else { 0.0 },
+            joined: joined != 0,
             ..Default::default()
         });
     }
