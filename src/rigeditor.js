@@ -1512,5 +1512,10 @@ export async function addRigEditor(store, game) {
 				return [a[i * ANIM_FLOATS + ANIM.X], a[i * ANIM_FLOATS + ANIM.Y] - 28];
 		return null;
 	};
+	// For scripted checks and screenshots (window.jadereaper.rig): the page's state, its scene, and whether a bake
+	// is still running. Set `view.playing` false and `view.clip`, `view.t` to hold a pose, or step `stage` by hand.
+	tick.view = view;
+	tick.stage = stage;
+	tick.busy = () => baking;
 	return tick;
 }

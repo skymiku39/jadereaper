@@ -17,6 +17,10 @@ const press = (at, buttons, ax = 1, ay = 0) => ({
 	ax,
 	ay,
 });
+// The rig editor's scenes hit each kind where it stands: a wisp keeps out of the scythe's reach, so it takes a
+// talisman from where it would back off to (a clear patch of ground, down and to the right).
+const spot = (name) => (name === "wisp" ? [190, 150] : [80, 0]);
+const strike = (name) => (name === "wisp" ? BUTTON.SKILL2 : BUTTON.SKILL1);
 /** Walk the player in direction `(mx, my)` from `from` to `to` seconds. */
 const walk = (from, to, mx, my = 0) => ({ from, to, mx, my, buttons: 0 });
 
@@ -156,14 +160,9 @@ export const SCENES = {
 					sounds: [],
 					length: 12,
 					setup(core) {
-						// A wisp keeps its distance, so it starts where it would back off to.
-						core.jr_stage_enemy(
-							kind(name),
-							name === "wisp" ? 210 : 110,
-							0,
-							0,
-							1,
-						);
+						// Far enough that the rig editor's close view shows it alone, on a clear patch of ground, and
+						// where a wisp, which keeps its distance, would stand anyway.
+						core.jr_stage_enemy(kind(name), 200, 160, 0, 1);
 					},
 					input: [],
 				},
@@ -192,9 +191,9 @@ export const SCENES = {
 							skill("talisman"),
 							skill("pulse"),
 						);
-						core.jr_stage_enemy(kind(name), 80, 0, 0, 1);
+						core.jr_stage_enemy(kind(name), ...spot(name), 0, 1);
 					},
-					input: [press(0.35, BUTTON.SKILL1, 80, 0)],
+					input: [press(0.35, strike(name), ...spot(name))],
 				},
 			],
 			[
@@ -209,9 +208,9 @@ export const SCENES = {
 							skill("talisman"),
 							skill("pulse"),
 						);
-						core.jr_stage_enemy(kind(name), 80, 0, 1, 1);
+						core.jr_stage_enemy(kind(name), ...spot(name), 1, 1);
 					},
-					input: [press(0.35, BUTTON.SKILL1, 80, 0)],
+					input: [press(0.35, strike(name), ...spot(name))],
 				},
 			],
 		]),

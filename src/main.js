@@ -884,6 +884,8 @@ async function boot() {
 		get mode() {
 			return mode;
 		},
+		// The rig editor's state, on ?rig (see the end of addRigEditor).
+		rig,
 	};
 }
 
