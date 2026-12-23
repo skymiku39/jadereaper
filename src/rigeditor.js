@@ -5,7 +5,7 @@
 // src/rigs.js, and the core poses the pieces (core/src/bones.rs).
 //
 // Which preset each character plays, and every edit, is kept in this browser with the ?debug values (key "rigs"),
-// so ?debug plays with them. "Download" gives the rig file for assets/rigs/, and "Copy rigs.json" the manifest
+// so ?debug&rig=enable plays with them. "Download" gives the rig file for assets/rigs/, and "Copy rigs.json" the manifest
 // with the presets picked here, which is how a choice becomes the game's.
 import { BAKE } from "./characters.js";
 import { sendBoil, tunedBoil } from "./boilgallery.js";
@@ -411,14 +411,14 @@ export async function addRigEditor(store, game) {
 				: ""
 		}
 		<section><h3>Keep</h3>
-		<p class="about">Changes stay in this browser and play in ?debug. To make them the game's, put the files in the repository.</p>
+		<p class="about">Changes stay in this browser and play in ?debug&amp;rig=enable. To make them the game's, put the files in the repository.</p>
 		<div class="rg-buttons">
 		  <button type="button" id="rgDownload" title="Save assets/rigs/${fileOf(view.rig)}.json with every preset as edited here">Download ${fileOf(view.rig)}.json</button>
 		  <button type="button" id="rgCopy" title="Copy the same file's text">Copy it</button>
 		  <button type="button" id="rgCopyPick" title="Copy assets/rigs.json with the preset picked here for each character">Copy rigs.json</button>
 		  <button type="button" id="rgUndo" title="Undo the last change (Ctrl+Z)">Undo</button>
 		  <button type="button" id="rgResetAll" title="Forget every change and pick made here">Reset all</button>
-		  <button type="button" id="rgGame" title="Play the game with these rigs">Play with these (?debug)</button>
+		  <button type="button" id="rgGame" title="Play the game with these rigs">Play with these</button>
 		</div></section>`;
 
 		for (const el of side.querySelectorAll("[data-rig]"))
@@ -640,7 +640,7 @@ export async function addRigEditor(store, game) {
 			buildAll();
 		});
 		on("#rgGame", "onclick", () => {
-			location.search = "?debug";
+			location.search = "?debug&rig=enable";
 		});
 		buildKey();
 	}

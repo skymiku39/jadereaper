@@ -153,7 +153,8 @@ async function loadPartImages(bake, boilSettings, rigChoice) {
 	return { rects, canvas, boil, rigs };
 }
 
-export async function createRenderer(canvas) {
+/** `jointed` false bakes every character as one sheet: the jointed rigs are opt-in (`?rig`) for now. */
+export async function createRenderer(canvas, { jointed = true } = {}) {
 	if (!navigator.gpu) throw new Error(t("error.noWebgpu"));
 	const adapter = await navigator.gpu.requestAdapter();
 	if (!adapter) throw new Error(t("error.noAdapter"));
@@ -166,7 +167,7 @@ export async function createRenderer(canvas) {
 	let [ids, code, parts] = await Promise.all([
 		fetch("src/content.wgsl", { cache: "no-cache" }).then((r) => r.text()),
 		fetch("src/shader.wgsl", { cache: "no-cache" }).then((r) => r.text()),
-		loadPartImages(BAKE, BOIL),
+		loadPartImages(BAKE, BOIL, jointed ? undefined : false),
 	]);
 	code = `${ids}\n${code}`;
 	const module = device.createShaderModule({ code });
@@ -385,7 +386,7 @@ export async function createRenderer(canvas) {
 	}
 
 	/** Which preset each jointed rig plays, kept across re-bakes (see `bakeCharacters`). */
-	let rigChoice;
+	let rigChoice = jointed ? undefined : false;
 	/** Re-bake the traced characters with new bake and boil settings (see BAKE and BOIL), for the debug panel and
 	 * the galleries. `rigs`, when given, changes which preset each jointed rig plays from then on. */
 	async function rebake(bake, boil = BOIL, rigs = rigChoice) {

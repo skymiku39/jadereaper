@@ -247,6 +247,26 @@ try {
 		// The rig editor: every character's jointed puppet in each of its presets, posed by the core, and a key
 		// made with the keyboard.
 		const before = consoleErrors.length + problems.length;
+		// The jointed rigs are opt-in: the plain game has none, ?rig=enable has them.
+		const jointed = async (query) => {
+			await page.goto(`${url}${query}`);
+			await page.waitForFunction(() => window.jadereaper?.core, null, {
+				timeout: TIMEOUT_MS,
+			});
+			return page.evaluate(() => {
+				let n = 0;
+				for (let r = 0; r < 8; r++)
+					if (window.jadereaper.core.jr_rig_pose(r, 0, 0) > 0) n++;
+				return n;
+			});
+		};
+		const plain = await jointed("");
+		if (plain) problems.push(`the plain game has ${plain} jointed rigs`);
+		const enabled = await jointed("?rig=enable");
+		if (enabled < 5)
+			problems.push(`?rig=enable: ${enabled} jointed rigs, expected 5`);
+		if (await page.locator("#rgCanvas").count())
+			problems.push("?rig=enable opened the rig editor");
 		await page.goto(`${url}?rig`);
 		await page.locator("#rgCanvas").waitFor({ timeout: TIMEOUT_MS });
 		const rigs = await page
@@ -298,7 +318,8 @@ try {
 		await page.locator("#rgResetAll").click();
 		if (consoleErrors.length + problems.length > before)
 			problems.push("?rig had the problems listed here");
-		else outcome += `; ?rig bakes and poses ${presets} presets`;
+		else
+			outcome += `; ?rig=enable turns the jointed rigs on; ?rig bakes and poses ${presets} presets`;
 	}
 
 	inGame = false;

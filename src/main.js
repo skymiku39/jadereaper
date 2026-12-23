@@ -246,7 +246,7 @@ function addDebugPanel(renderer, core) {
     <button type="button" id="dbgSounds" title="Open the sound gallery; tuned sounds play in ?debug" style="${btn}">Sounds</button>
     <button type="button" id="dbgFx" title="Open the comic effects gallery; tuned effects play in ?debug" style="${btn}">Effects</button>
     <button type="button" id="dbgBoil" title="Open the line boil gallery; each character's tuned boil plays in ?debug" style="${btn}">Boil</button>
-    <button type="button" id="dbgRig" title="Open the rig editor; the rig picked for each character plays in ?debug" style="${btn}">Rigs</button>
+    <button type="button" id="dbgRig" title="Open the rig editor; the rig picked for each character plays in ?debug&rig=enable" style="${btn}">Rigs</button>
     <button type="button" id="dbgCopy" title="Copy the current values as JSON" style="${btn}">Copy values</button>
     <button type="button" id="dbgResetAll" title="Back to the defaults, and forget the values saved in this browser" style="${btn}">Reset all</button>
     <button type="button" id="dbgFold" style="${btn}">Hide</button></span></div>
@@ -383,7 +383,11 @@ async function boot() {
 
 	let renderer, core;
 	try {
-		renderer = await createRenderer(canvas);
+		// The jointed rigs are opt-in for now: ?rig=enable plays with them (alone or with ?debug, ?gallery and the
+		// rest), and ?rig is their editor. Without it every character is one sheet, as before.
+		renderer = await createRenderer(canvas, {
+			jointed: new URLSearchParams(location.search).has("rig"),
+		});
 		const bytes = await (
 			await fetch("wasm/jadereaper_core.wasm", { cache: "no-cache" })
 		).arrayBuffer();
@@ -412,13 +416,15 @@ async function boot() {
 			audio.setVoice(name, voice);
 		// Comic effects tuned in ?fx too, and the line boil tuned in ?boil.
 		applyComic(core, renderer, loadDebugValues().comic);
-		// And the rigs picked and edited in ?rig.
-		const rigs = await tunedRigs(loadDebugValues().rigs);
+		// And, with ?rig=enable, the rigs picked and edited in ?rig.
+		const rigs = params.has("rig")
+			? await tunedRigs(loadDebugValues().rigs)
+			: {};
 		if (loadDebugValues().boil || Object.keys(rigs).length) {
 			await renderer.rebake(
 				{ ...BAKE },
 				tunedBoil(loadDebugValues().boil),
-				rigs,
+				params.has("rig") ? rigs : false,
 			);
 			sendBoil(core, renderer);
 		}
@@ -430,13 +436,15 @@ async function boot() {
 				{ core, canvas, renderer },
 			)
 		: null;
-	// ?rig is the rig editor: each character's jointed puppet, its presets, pieces and clips.
-	const rig = params.has("rig")
-		? await addRigEditor(
-				{ load: loadDebugValues, save: saveDebugValues },
-				{ core, canvas, renderer },
-			)
-		: null;
+	// ?rig is the rig editor: each character's jointed puppet, its presets, pieces and clips. (?rig=enable only
+	// turns the jointed rigs on.)
+	const rig =
+		params.has("rig") && params.get("rig") !== "enable"
+			? await addRigEditor(
+					{ load: loadDebugValues, save: saveDebugValues },
+					{ core, canvas, renderer },
+				)
+			: null;
 	// ?fx replays a hit on a loop with sliders for the comic hit effects and the hit-stop.
 	const fx = params.has("fx")
 		? addFxGallery(
