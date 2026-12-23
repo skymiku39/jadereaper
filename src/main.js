@@ -770,7 +770,7 @@ async function boot() {
 			(sounds?.(dt) ?? false) ||
 			(fx?.(dt) ?? false) ||
 			(boil?.(dt) ?? false) ||
-			(rig?.(dt) ?? false);
+			(rig?.(dt, view) ?? false);
 		if (pad.pause && !inGallery) onKey({ pause: true });
 		if (pad.back && !inGallery) back();
 		if (ui.screen && !inGallery) {
@@ -859,7 +859,7 @@ async function boot() {
 		}
 
 		scenes?.advance(s, step);
-		// The rig editor looks at the character it shows, which stands beside the player.
+		// The rig editor looks at the character it shows, which the core's camera does not follow.
 		const look = rig?.look() ?? [s[STATE.CAM_X], s[STATE.CAM_Y]];
 		if (!scenes?.draw(s))
 			renderer.draw(

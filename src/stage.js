@@ -21,6 +21,9 @@ const press = (at, buttons, ax = 1, ay = 0) => ({
 // talisman from where it would back off to (a clear patch of ground, down and to the right).
 const spot = (name) => (name === "wisp" ? [190, 150] : [80, 0]);
 const strike = (name) => (name === "wisp" ? BUTTON.SKILL2 : BUTTON.SKILL1);
+/** An enemy kind with its article, for the labels. */
+const a = (name) => `${name === "elite" ? "an" : "a"} ${name}`;
+const A = (name) => a(name).replace(/^a/, "A");
 /** Walk the player in direction `(mx, my)` from `from` to `to` seconds. */
 const walk = (from, to, mx, my = 0) => ({ from, to, mx, my, buttons: 0 });
 
@@ -119,7 +122,7 @@ export const SCENES = {
 		["blot", "wisp", "brute", "elite"].map((name) => [
 			`boil_${name}`,
 			{
-				label: `The player and a ${name}`,
+				label: `The player and ${a(name)}`,
 				sounds: [],
 				length: 12,
 				setup(core) {
@@ -156,13 +159,17 @@ export const SCENES = {
 			[
 				`rig_${name}_stand`,
 				{
-					label: `A ${name} standing`,
+					label: `${A(name)} standing`,
 					sounds: [],
 					length: 12,
 					setup(core) {
-						// Far enough that the rig editor's close view shows it alone, on a clear patch of ground, and
-						// where a wisp, which keeps its distance, would stand anyway.
-						core.jr_stage_enemy(kind(name), 200, 160, 0, 1);
+						// On the player's left, so it faces right: the way the core's puppets are drawn, and so the way
+						// the rig editor's drawing shows every one of them. Far enough that the editor's close view
+						// shows it alone, on a clear patch of ground.
+						core.jr_stage_enemy(kind(name), -260, -14, 0, 1);
+						// Even a calm enemy walks up to the player. While cards are offered the game stands still, but
+						// the paper stays alive, so it stays where it is.
+						core.jr_offer_passive();
 					},
 					input: [],
 				},
@@ -170,7 +177,7 @@ export const SCENES = {
 			[
 				`rig_${name}_attack`,
 				{
-					label: `A ${name} goes for the player`,
+					label: `${A(name)} goes for the player`,
 					sounds: [],
 					length: 3.4,
 					setup(core) {
@@ -182,7 +189,7 @@ export const SCENES = {
 			[
 				`rig_${name}_hit`,
 				{
-					label: `The player hits a ${name}`,
+					label: `The player hits ${a(name)}`,
 					sounds: [],
 					length: 1.6,
 					setup(core) {
@@ -199,7 +206,7 @@ export const SCENES = {
 			[
 				`rig_${name}_kill`,
 				{
-					label: `The player kills a ${name}`,
+					label: `The player kills ${a(name)}`,
 					sounds: [],
 					length: 2,
 					setup(core) {

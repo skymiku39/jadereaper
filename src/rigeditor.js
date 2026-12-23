@@ -43,14 +43,32 @@ const TOOLS = {
 		"Change the pieces: drag a corner of the selected piece's cut or its pivot, click an edge to add a corner, Alt-click a corner to remove it. Draw a cut well outside the drawing's outline, so it takes the paper margin too.",
 	],
 };
-/** A key's sliders: [min, max, step, what it is]. */
+/** A key's sliders: [min, max, step, label, what it is]. */
 const KEY_RANGES = {
-	rot: [-180, 180, 0.5, "Turn about the pivot, in degrees, clockwise"],
-	x: [-150, 150, 0.5, "Shift sideways, in the drawing's units"],
-	y: [-150, 150, 0.5, "Shift down, in the drawing's units"],
-	sx: [0.2, 2, 0.01, "Stretch sideways (1: as drawn)"],
-	sy: [0.2, 2, 0.01, "Stretch upwards (1: as drawn)"],
+	rot: [
+		-180,
+		180,
+		0.5,
+		"Turn (deg)",
+		"Turn about the pivot, in degrees, clockwise on the drawing as traced",
+	],
+	x: [-150, 150, 0.5, "Move x", "Shift sideways, in the drawing's units"],
+	y: [-150, 150, 0.5, "Move y", "Shift down, in the drawing's units"],
+	sx: [0.2, 2, 0.01, "Stretch x", "Stretch sideways (1: as drawn)"],
+	sy: [0.2, 2, 0.01, "Stretch y", "Stretch upwards (1: as drawn)"],
 };
+/** How long the game takes over a clip, shown beside its length. */
+const CLIP_TIMING = {
+	idle: "Loops in real time, at this length.",
+	walk: "Loops in real time, at this length. One loop is two steps.",
+	hurt: "Plays in real time from the hit.",
+};
+const STRETCHED =
+	"The game stretches this clip to fit the action, so the length only spaces its keys.";
+/** How far above a puppet's feet the game view looks, in world units. */
+const LOOK_UP = 28;
+/** How long a message stays in the bar, in milliseconds. */
+const NOTE_MS = 8000;
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const round = (v, step = 0.1) => Math.round(v / step) * step;
@@ -122,6 +140,9 @@ export async function addRigEditor(store, game) {
 		zoom: 0.4,
 		explode: 0,
 		note: "",
+		// The rarely used settings: closed until asked for. The Cut tool opens the piece's.
+		openPreset: false,
+		openCut: false,
 		// The drawing's view: pixels per world unit, and the world point at its middle. Null: fit the puppet.
 		cam: null,
 	};
@@ -184,6 +205,7 @@ export async function addRigEditor(store, game) {
 	}
 	/** After a change to keys or timing: the pieces are the same, so only the core needs to hear. */
 	function keysChanged() {
+		stale = true;
 		save();
 		sendRigs(core, renderer.rigs.list);
 	}
@@ -202,19 +224,54 @@ export async function addRigEditor(store, game) {
 			pick: pick[view.rig],
 		});
 		if (undone.length > 100) undone.shift();
+		stale = true;
 	}
 	function undo() {
 		const u = undone.pop();
 		if (!u) return say("Nothing to undo.");
 		work[fileOf(u.rig)] = JSON.parse(u.presets);
 		pick[u.rig] = u.pick;
-		view.rig = u.rig;
+		if (u.rig !== view.rig) showRig(u.rig);
 		shapeChanged();
 		buildAll();
 	}
+	let noteTimer = 0;
 	const say = (msg) => {
 		view.note = msg;
+		clearTimeout(noteTimer);
+		noteTimer = setTimeout(() => {
+			view.note = "";
+		}, NOTE_MS);
 	};
+	/** Where the game's view looks while a scene plays, and the scene's time it was last set at. */
+	let eye = null,
+		eyeAt = 0;
+	/** Show the puppet held in the clip ("hold") or a scene of src/stage.js. */
+	function setShow(show) {
+		view.show = show;
+		view.note = "";
+		eye = null;
+		stage.set(show === "hold" ? holdScene() : show);
+	}
+	/** Edit another character. */
+	function showRig(rig) {
+		for (const r of rigNames) core.jr_rig_preview(rigId(r), -1, 0);
+		view.rig = rig;
+		view.bone = null;
+		view.cam = null;
+		setShow("hold");
+	}
+	function setPlaying(on) {
+		if (view.playing === on) return;
+		view.playing = on;
+		buildBar();
+	}
+	function setTool(tool) {
+		view.tool = tool;
+		view.openCut = tool === "cut";
+		buildTools();
+		buildSide();
+	}
 
 	const style = document.createElement("style");
 	style.textContent = `.screen, #hud { display: none !important; }
@@ -232,13 +289,26 @@ export async function addRigEditor(store, game) {
 	#rg input[type=text], #rg input[type=number], #rg select { font: inherit; color: inherit; background: #fffdf6; border: 1px solid ${FAINT};
 	  border-radius: 4px; padding: 0 4px; min-width: 0; box-sizing: border-box; }
 	#rg input[type=number] { width: 5em; }
+	#rg input[type=range], #rg input[type=checkbox] { accent-color: ${GREEN}; margin: 0; }
+	#rg input[type=checkbox] { vertical-align: middle; }
+	#rgBar label, #rgTools label, #rgTime label { display: inline-flex; align-items: center; gap: 4px; }
 	#rgSide { overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+	/* A shade at the edge the column goes on beyond: the first two layers scroll with it and cover the shade at its ends. */
+	#rg #rgSide { background: linear-gradient(#fffdf6 50%, #fffdf600) top / 100% 28px no-repeat local,
+	  linear-gradient(#fffdf600, #fffdf6 50%) bottom / 100% 28px no-repeat local,
+	  linear-gradient(#2b262233, #2b262200) top / 100% 12px no-repeat scroll,
+	  linear-gradient(#2b262200, #2b262233) bottom / 100% 12px no-repeat scroll, #fffdf6; }
 	#rgSide section { border-top: 1px solid ${FAINT}; padding-top: 4px; }
 	#rgSide section:first-child { border-top: none; }
 	#rgSide h3 { font: 600 13px system-ui, sans-serif; margin: 4px 0 0; color: ${GREEN}; }
 	#rgSide .about { margin: 0 0 4px; color: #7a6f5c; }
-	#rgSide .row { display: grid; grid-template-columns: 5.5em minmax(4em, 1fr) 5em; gap: 6px; align-items: center; margin-bottom: 2px; }
-	#rgSide .row.wide { grid-template-columns: 5.5em 1fr; }
+	#rgSide details { margin: 2px 0 4px; }
+	#rgSide summary { cursor: pointer; color: ${GREEN}; width: fit-content; }
+	#rgSide summary:focus-visible { outline: 2px solid ${GREEN}; border-radius: 2px; }
+	#rgSide details[open] { border-left: 2px solid ${FAINT}; padding-left: 8px; }
+	#rgSide details[open] summary { margin-bottom: 4px; }
+	#rgSide .row { display: grid; grid-template-columns: 6.5em minmax(4em, 1fr) 5em; gap: 6px; align-items: center; margin-bottom: 2px; }
+	#rgSide .row.wide { grid-template-columns: 6.5em 1fr; }
 	#rgSide .row input[type=range] { width: 100%; min-width: 0; margin: 0; }
 	#rgSide .row input[type=text], #rgSide .row select { width: 100%; }
 	#rgSide .tuned::after { content: " •"; color: ${RED}; }
@@ -250,9 +320,13 @@ export async function addRigEditor(store, game) {
 	#rgScene { min-height: 200px; }
 	#rgDraw { display: flex; flex-direction: column; gap: 4px; min-height: 200px; }
 	#rgCanvas { flex: 1; min-height: 0; width: 100%; border-radius: 4px; touch-action: none; cursor: crosshair; }
-	#rgNote { color: #7a6f5c; }
-	#rgTime { max-height: 34vh; overflow: auto; }
-	#rgTracks { position: relative; margin-top: 4px; }
+	#rgNote { color: #7a6f5c; font-variant-numeric: tabular-nums; }
+	#rgTime { max-height: 36vh; display: flex; flex-direction: column; }
+	#rgTime .rg-buttons { margin: 0 0 3px; }
+	#rgTime .about { margin: 0; color: #7a6f5c; }
+	#rgTime .gap { flex: 1; }
+	#rgTrackBox { overflow: auto; min-height: 0; padding-right: 8px; }
+	#rgTracks { position: relative; }
 	#rgTracks .track { display: grid; grid-template-columns: 7em 1fr; gap: 6px; align-items: center; height: 20px; }
 	#rgTracks .track > button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; }
 	#rgTracks .lane { position: relative; height: 14px; background: #efe7d2; border-radius: 3px; cursor: pointer; }
@@ -332,8 +406,8 @@ export async function addRigEditor(store, game) {
 
 	// ------------------------------------------------------------------ the side panel
 
-	const rowNumber = (id, label, value, title, attrs = "") =>
-		`<div class="row wide" title="${esc(title)}"><label for="${id}">${label}</label><span><input id="${id}" type="number" value="${value}" ${attrs}></span></div>`;
+	const rowNumber = (id, label, value, title, attrs = "", after = "") =>
+		`<div class="row wide" title="${esc(title)}"><label for="${id}">${label}</label><span><input id="${id}" type="number" value="${value}" ${attrs}> ${after}</span></div>`;
 
 	function buildSide() {
 		const p = preset();
@@ -359,16 +433,18 @@ export async function addRigEditor(store, game) {
 		${
 			p
 				? `<p class="about">${esc(p.about ?? "")}</p>
+		<details data-open="openPreset" ${view.openPreset ? "open" : ""}><summary>Preset settings</summary>
 		<div class="row wide"><label for="rgName">Name</label><input id="rgName" type="text" value="${esc(p.name)}"></div>
 		<div class="row wide" title="What this preset is like, for whoever picks one"><label for="rgAbout">About</label><input id="rgAbout" type="text" value="${esc(p.about ?? "")}"></div>
 		<div class="row wide" title="How the pieces meet. cut: the rest and every piece that sticks out has its own paper margin, like pieces pinned together. joined: only the drawing's outline has it, so the drawing bends at the cuts as one sheet."><label for="rgSeams">Seams</label>
 		  <select id="rgSeams">${SEAMS.map((s) => `<option ${s === (p.seams ?? "cut") ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-		${rowNumber("rgFps", "Poses a second", p.fps ?? 0, "Above 0 the puppet holds each pose, like stop motion (8 to 12 reads as hand-made). 0 moves smoothly.", 'min="0" max="60" step="1"')}
-		${rowNumber("rgFlat", "Old poses", p.flat ?? 0, "How much of the old whole-puppet poses stays under the clips: the tilt, the squash, the waddle (0 to 1).", 'min="0" max="1" step="0.05"')}
+		${rowNumber("rgFps", "Poses a second", p.fps ?? 0, "Above 0 the puppet holds each pose, like stop motion (8 to 12 reads as hand-made). 0 moves smoothly.", 'min="0" max="60" step="1"', "0 = smooth")}
+		<p class="about">Above 0, idle, walk and hurt hold each pose in real time. The clips the game stretches (wind-up, strike, recover, die, roll) show as many held poses as their real time allows and end on the clip's last pose: a 0.18 s strike at 8 a second shows only that one.</p>
+		${rowNumber("rgFlat", "Whole-sheet motion (0–1)", p.flat ?? 0, "How much of the game's own whole-puppet motion stays under the clips: the tilt, the squash, the waddle (0 to 1).", 'min="0" max="1" step="0.05"', "0 = clips only")}
 		<div class="rg-buttons">
 		  <button type="button" id="rgDup" title="A copy of this preset to change freely">Duplicate</button>
 		  ${inFile(p) ? `<button type="button" id="rgRevert" ${edited(p) ? "" : "disabled"} title="Back to what the rig file has">Reset preset</button>` : `<button type="button" id="rgDrop" title="Remove this added preset">Delete preset</button>`}
-		</div>`
+		</div></details>`
 				: `<p class="about">One sheet: no pieces, the poses the game had before rigs.</p>`
 		}</section>
 		${
@@ -384,7 +460,8 @@ export async function addRigEditor(store, game) {
 		  <button type="button" id="rgAddBone" ${p.bones.length >= MAX_BONES ? "disabled" : ""} title="A new piece: a square cut to drag into shape with the Cut tool">+ Add</button></div>
 		${
 			b
-				? `<div class="row wide"><label for="rgBoneId">Name</label><input id="rgBoneId" type="text" value="${esc(b.id)}"></div>
+				? `<details data-open="openCut" ${view.openCut ? "open" : ""}><summary>Settings of ${esc(b.id)}: pinned to, layer, pivot</summary>
+		<div class="row wide"><label for="rgBoneId">Name</label><input id="rgBoneId" type="text" value="${esc(b.id)}"></div>
 		<div class="row wide" title="The piece it is pinned to and moves with"><label for="rgParent">Pinned to</label>
 		  <select id="rgParent"><option value="">nothing</option>${p.bones
 				.filter((o) => o.id !== b.id)
@@ -404,7 +481,7 @@ export async function addRigEditor(store, game) {
 		}
 		<div class="rg-buttons">
 		  ${b.rest ? "" : `<button type="button" id="rgRest" title="Make this piece the rest instead: it loses its cut">Make it the rest</button>`}
-		  <button type="button" id="rgDelBone" ${p.bones.length > 1 ? "" : "disabled"} title="Remove this piece; what it carried goes back to the rest">Delete piece</button></div>`
+		  <button type="button" id="rgDelBone" ${p.bones.length > 1 ? "" : "disabled"} title="Remove this piece; what it carried goes back to the rest">Delete piece</button></div></details>`
 				: `<p class="about">No piece selected.</p>`
 		}</section>
 		<section id="rgKeyBox"></section>`
@@ -416,19 +493,17 @@ export async function addRigEditor(store, game) {
 		  <button type="button" id="rgDownload" title="Save assets/rigs/${fileOf(view.rig)}.json with every preset as edited here">Download ${fileOf(view.rig)}.json</button>
 		  <button type="button" id="rgCopy" title="Copy the same file's text">Copy it</button>
 		  <button type="button" id="rgCopyPick" title="Copy assets/rigs.json with the preset picked here for each character">Copy rigs.json</button>
-		  <button type="button" id="rgUndo" title="Undo the last change (Ctrl+Z)">Undo</button>
 		  <button type="button" id="rgResetAll" title="Forget every change and pick made here">Reset all</button>
 		  <button type="button" id="rgGame" title="Play the game with these rigs">Play with these</button>
 		</div></section>`;
 
+		for (const el of side.querySelectorAll("details"))
+			el.querySelector("summary").onclick = () => {
+				view[el.dataset.open] = !el.open;
+			};
 		for (const el of side.querySelectorAll("[data-rig]"))
 			el.onclick = () => {
-				for (const r of rigNames) core.jr_rig_preview(rigId(r), -1, 0);
-				view.rig = el.dataset.rig;
-				view.bone = null;
-				view.cam = null;
-				view.show = "hold";
-				stage.set(holdScene());
+				showRig(el.dataset.rig);
 				rebake();
 				buildAll();
 			};
@@ -471,6 +546,7 @@ export async function addRigEditor(store, game) {
 			snap();
 			p.fps = Math.max(0, +el.value || 0);
 			keysChanged();
+			buildTimeline();
 		});
 		on("#rgFlat", "onchange", (el) => {
 			snap();
@@ -525,6 +601,7 @@ export async function addRigEditor(store, game) {
 			});
 			view.bone = `piece${n}`;
 			view.tool = "cut";
+			view.openCut = true;
 			shapeChanged();
 			buildAll();
 		});
@@ -630,7 +707,6 @@ export async function addRigEditor(store, game) {
 				"Copied: save it as assets/rigs.json. A preset added here must be in its rig file too.",
 			),
 		);
-		on("#rgUndo", "onclick", undo);
 		on("#rgResetAll", "onclick", () => {
 			snap();
 			for (const f of Object.keys(work)) work[f] = clone(files[f].presets);
@@ -645,84 +721,82 @@ export async function addRigEditor(store, game) {
 		buildKey();
 	}
 
-	/** The selected piece's pose at the playhead: its numbers, and the buttons that make and remove keys. */
+	/** The selected piece's pose at the playhead: its numbers and the ease to its next key. `refresh` fills it in. */
 	function buildKey() {
 		const box = side.querySelector("#rgKeyBox");
+		stale = true;
 		if (!box) return;
 		const b = bone();
 		if (!b) {
 			box.innerHTML = `<h3>Pose</h3><p class="about">Select a piece to pose it.</p>`;
 			return;
 		}
-		const k = keyAt(b.id);
-		const pose = poseOf(b.id);
 		box.innerHTML = `<h3>Pose of ${esc(b.id)}</h3>
-		<p class="about">${k ? "On a key." : "Between keys: changing a number adds a key here."} ${esc(CLIP_ABOUT[view.clip])}</p>
+		<p class="about" id="rgKeyState"></p>
 		${Object.entries(KEY_RANGES)
 			.map(
-				([f, [min, max, step, help]]) =>
-					`<div class="row" title="${esc(help)}"><label for="rgKey_${f}">${f}</label>
-			<input id="rgKey_${f}" data-key="${f}" type="range" min="${min}" max="${max}" step="${step}" value="${pose[f]}">
-			<input data-key-number="${f}" type="number" step="${step}" value="${tidyNumber(pose[f])}" aria-label="${f}"></div>`,
+				([f, [min, max, step, label, help]]) =>
+					`<div class="row" title="${esc(help)}"><label for="rgKey_${f}">${label}</label>
+			<input id="rgKey_${f}" data-key="${f}" type="range" min="${min}" max="${max}" step="${step}">
+			<input data-key-number="${f}" type="number" step="${step}" aria-label="${label}"></div>`,
 			)
 			.join("")}
+		<p class="about">Move: drawing units. Stretch: 1 is as drawn.</p>
 		<div class="row wide" title="How this key's pose becomes the next key's. hold: it stays until the next key. back: it overshoots the next key and settles."><label for="rgEase">Ease</label>
-		  <select id="rgEase" ${k ? "" : "disabled"}>${EASES.map((e) => `<option ${e === (k?.ease ?? "linear") ? "selected" : ""}>${e}</option>`).join("")}</select></div>
+		  <select id="rgEase">${EASES.map((e) => `<option>${e}</option>`).join("")}</select></div>
 		<div class="rg-buttons">
-		  <button type="button" id="rgKeyAdd" ${k ? "disabled" : ""} title="Key this piece's pose here (K)">+ Key</button>
-		  <button type="button" id="rgKeyDel" ${k ? "" : "disabled"} title="Remove this key (Delete)">− Key</button>
-		  <button type="button" id="rgKeyPrev" title="To the piece's key before this time">◀ key</button>
-		  <button type="button" id="rgKeyNext" title="To the piece's key after this time">key ▶</button>
 		  <button type="button" id="rgKeyRest" title="Put this piece back as drawn, at this time">At rest</button>
 		  <button type="button" id="rgPoseCopy" title="Remember every piece's pose at this time">Copy pose</button>
 		  <button type="button" id="rgPosePaste" ${copied ? "" : "disabled"} title="Key every piece here with the remembered pose">Paste pose</button>
 		</div>`;
-		const setField = (f, v, el) => {
+		const setField = (f, v) => {
+			setPlaying(false);
 			if (!gesture) snap();
 			gesture = true;
 			const key = ensureKey();
 			key[f] = v;
 			tidy(key);
 			keysChanged();
-			for (const o of box.querySelectorAll(
-				`[data-key="${f}"], [data-key-number="${f}"]`,
-			))
-				if (o !== el) o.value = v;
 		};
+		// Taking hold of a control stops the clip, so the change lands on the time it was made at.
 		for (const el of box.querySelectorAll("[data-key]")) {
-			el.oninput = () => setField(el.dataset.key, +el.value, el);
+			el.onpointerdown = () => setPlaying(false);
+			el.oninput = () => setField(el.dataset.key, +el.value);
 			el.onchange = () => {
 				gesture = false;
-				buildKey();
 			};
 		}
-		for (const el of box.querySelectorAll("[data-key-number]"))
-			el.onchange = () => {
-				gesture = false;
-				setField(el.dataset.keyNumber, +el.value || 0, el);
-				gesture = false;
-				buildKey();
+		for (const el of box.querySelectorAll("[data-key-number]")) {
+			el.oninput = () => {
+				setPlaying(false);
+				typing = el;
 			};
-		box.querySelector("#rgEase").onchange = (e) => {
+			el.onblur = () => {
+				typing = null;
+				stale = true;
+			};
+			el.onchange = () => {
+				typing = null;
+				gesture = false;
+				setField(el.dataset.keyNumber, +el.value || 0);
+				gesture = false;
+			};
+		}
+		const ease = box.querySelector("#rgEase");
+		ease.onpointerdown = () => setPlaying(false);
+		ease.onchange = () => {
+			const k = keyAt(b.id);
+			if (!k) return;
 			snap();
-			k.ease = e.target.value;
+			k.ease = ease.value;
 			keysChanged();
 		};
-		box.querySelector("#rgKeyAdd").onclick = () => {
-			snap();
-			ensureKey();
-			keysChanged();
-			buildKey();
-		};
-		box.querySelector("#rgKeyDel").onclick = deleteKey;
-		box.querySelector("#rgKeyPrev").onclick = () => stepKey(-1);
-		box.querySelector("#rgKeyNext").onclick = () => stepKey(1);
 		box.querySelector("#rgKeyRest").onclick = () => {
+			setPlaying(false);
 			snap();
 			const key = ensureKey();
 			for (const f of Object.keys(KEY_REST)) delete key[f];
 			keysChanged();
-			buildKey();
 		};
 		box.querySelector("#rgPoseCopy").onclick = () => {
 			copied = Object.fromEntries(
@@ -734,6 +808,7 @@ export async function addRigEditor(store, game) {
 			buildKey();
 		};
 		box.querySelector("#rgPosePaste").onclick = () => {
+			setPlaying(false);
 			snap();
 			for (const o of preset().bones) {
 				if (!copied[o.id]) continue;
@@ -742,8 +817,54 @@ export async function addRigEditor(store, game) {
 			}
 			keysChanged();
 			buildTimeline();
-			buildKey();
 		};
+		refresh();
+	}
+	/** Something `refresh` shows may have changed, other than the playhead. */
+	let stale = true;
+	/** The playhead `refresh` last showed. */
+	let shownT = -1;
+	/** The number field being typed in, which must keep what was typed. */
+	let typing = null;
+	/**
+	 * Bring what depends on the playhead up to date, in place: the pose's numbers, whether it is on a key, the key
+	 * buttons and the highlighted key. It runs every frame, so it does nothing while nothing changed, and leaves
+	 * every element standing, since one may be held by the pointer.
+	 */
+	function refresh() {
+		if (!stale && view.t === shownT) return;
+		stale = false;
+		shownT = view.t;
+		const b = bone();
+		const k = b ? keyAt(b.id) : null;
+		for (const dot of time.querySelectorAll("[data-key-of]")) {
+			const at = keysOf(dot.dataset.keyOf)[+dot.dataset.i];
+			dot.classList.toggle("on", !!k && at === k);
+		}
+		const enable = (id, on) => {
+			const el = root.querySelector(id);
+			if (el && el.disabled === on) el.disabled = !on;
+		};
+		enable("#rgUndo", undone.length > 0);
+		enable("#rgKeyAdd", !!b && !k);
+		enable("#rgKeyDel", !!k);
+		enable("#rgEase", !!k);
+		const state = side.querySelector("#rgKeyState");
+		if (!b || !state) return;
+		const text = k ? "On a key." : "Between keys: a change adds a key here.";
+		if (state.textContent !== text) state.textContent = text;
+		const ease = side.querySelector("#rgEase");
+		const kind = k?.ease ?? "linear";
+		if (ease.value !== kind) ease.value = kind;
+		// On a key, its own numbers: the playhead can be a hair beside it.
+		const pose = k ? { ...KEY_REST, ...k } : poseOf(b.id);
+		for (const f of Object.keys(KEY_RANGES)) {
+			const v = String(tidyNumber(pose[f]));
+			for (const el of side.querySelectorAll(
+				`[data-key="${f}"], [data-key-number="${f}"]`,
+			))
+				if (el !== typing && el.value !== v) el.value = v;
+		}
 	}
 	/** A pose remembered by "Copy pose": each bone's numbers by id. */
 	let copied = null;
@@ -760,7 +881,12 @@ export async function addRigEditor(store, game) {
 		if (!list.length) delete clip().keys[b.id];
 		keysChanged();
 		buildTimeline();
-		buildKey();
+	}
+	function addKey() {
+		if (!bone()) return;
+		snap();
+		ensureKey();
+		keysChanged();
 	}
 	function stepKey(dir) {
 		const ids = view.bone
@@ -771,10 +897,7 @@ export async function addRigEditor(store, game) {
 			.filter((t) => (dir < 0 ? t < view.t - 2e-3 : t > view.t + 2e-3));
 		if (!times.length) return;
 		view.t = dir < 0 ? Math.max(...times) : Math.min(...times);
-		view.playing = false;
-		buildBar();
-		buildTimeline();
-		buildKey();
+		setPlaying(false);
 	}
 
 	const fileText = () =>
@@ -814,7 +937,10 @@ export async function addRigEditor(store, game) {
 			? ["rig_moves", "lunge"]
 			: ["attack", "hit", "kill"].map((s) => `rig_${view.rig}_${s}`);
 
+	/** What the Play button was built for: a script can change `view.playing` by itself. */
+	let builtPlaying = null;
 	function buildBar() {
+		builtPlaying = view.playing;
 		bar.innerHTML = `<b>Game view</b>
 		<select id="rgShow" title="What the game's renderer shows: the puppet held in the clip being edited, or a moment of the real game">
 		  <option value="hold" ${view.show === "hold" ? "selected" : ""}>Held in the clip</option>
@@ -824,17 +950,24 @@ export async function addRigEditor(store, game) {
 						`<option value="${n}" ${n === view.show ? "selected" : ""}>${esc(SCENES[n].label)}</option>`,
 				)
 				.join("")}</select>
+		${view.show === "hold" ? "" : `<button type="button" id="rgBack" title="Hold the puppet in the clip being edited again">Back to the clip</button>`}
 		<button type="button" id="rgPlay" title="Play or pause (Space)">${view.playing ? "❚❚ Pause" : "▶ Play"}</button>
 		<span>${SPEEDS.map((v) => `<button type="button" data-speed="${v}" class="${v === view.speed ? "on" : ""}" title="Run at ${v * 100}% speed">${v === 1 ? "1×" : v === 0.5 ? "½×" : "¼×"}</button>`).join(" ")}</span>
 		<label title="How much of the usual view the game's renderer shows">Zoom <input id="rgZoom" type="range" min="0.2" max="1.2" step="0.02" value="${view.zoom}"></label>`;
 		bar.querySelector("#rgShow").onchange = (e) => {
-			view.show = e.target.value;
-			stage.set(view.show === "hold" ? holdScene() : view.show);
-		};
-		bar.querySelector("#rgPlay").onclick = () => {
-			view.playing = !view.playing;
+			setShow(e.target.value);
+			// A scene chosen while the clip is paused should run, not stand on its first frame.
+			if (view.show !== "hold") view.playing = true;
 			buildBar();
 		};
+		const back = bar.querySelector("#rgBack");
+		if (back)
+			back.onclick = () => {
+				setShow("hold");
+				buildBar();
+				bar.querySelector("#rgShow").focus();
+			};
+		bar.querySelector("#rgPlay").onclick = () => setPlaying(!view.playing);
 		for (const b of bar.querySelectorAll("[data-speed]"))
 			b.onclick = () => {
 				view.speed = +b.dataset.speed;
@@ -855,10 +988,7 @@ export async function addRigEditor(store, game) {
 		<label title="Pull the pieces apart, to see what each one carries">Apart <input id="rgExplode" type="range" min="0" max="1" step="0.05" value="${view.explode}" style="width:5em"></label>
 		<button type="button" id="rgFit" title="Show the whole puppet (the wheel zooms, the right button drags the view)">Fit</button>`;
 		for (const b of tools.querySelectorAll("[data-tool]"))
-			b.onclick = () => {
-				view.tool = b.dataset.tool;
-				buildTools();
-			};
+			b.onclick = () => setTool(b.dataset.tool);
 		tools.querySelector("#rgExplode").oninput = (e) => {
 			view.explode = +e.target.value;
 		};
@@ -871,10 +1001,20 @@ export async function addRigEditor(store, game) {
 
 	function buildTimeline() {
 		const p = preset();
+		stale = true;
+		builtClip = view.clip;
+		const undoButton = `<button type="button" id="rgUndo" title="Undo the last change (Ctrl+Z)">Undo</button>`;
 		if (!p) {
-			time.innerHTML = `<p class="about" style="margin:0;color:#7a6f5c">One sheet has no clips. Pick a preset to animate.</p>`;
+			time.innerHTML = `<div class="rg-buttons"><span class="about">One sheet has no clips. Pick a preset to animate.</span><span class="gap"></span>${undoButton}</div>`;
+			time.querySelector("#rgUndo").onclick = undo;
+			refresh();
 			return;
 		}
+		const scrolled = time.querySelector("#rgTrackBox")?.scrollTop ?? 0;
+		// A button used from the keyboard keeps the focus when its press rebuilds the timeline.
+		const focused = time.contains(document.activeElement)
+			? document.activeElement.id
+			: "";
 		const c = clip();
 		const len = clipLen();
 		const has = (name) =>
@@ -885,19 +1025,31 @@ export async function addRigEditor(store, game) {
 			ticks.push(
 				`<span class="tick" style="left:${(t / len) * 100}%">${tidyNumber(t)}</span>`,
 			);
-		time.innerHTML = `<div class="rg-buttons" style="margin:0"><b>Clip</b>${CLIPS.map(
+		const timing =
+			CLIP_TIMING[view.clip] ??
+			(p.fps > 0
+				? `${STRETCHED} It shows as many held poses (${p.fps} a second) as the action's real time allows, ending on the last one.`
+				: STRETCHED);
+		time.innerHTML = `<div class="rg-buttons"><b>Clip</b>${CLIPS.map(
 			(name) =>
 				`<button type="button" data-clip="${name}" class="${name === view.clip ? "on" : ""}" title="${esc(CLIP_ABOUT[name])}${has(name) ? "" : " (No keys yet: the pieces stay as drawn.)"}" style="${has(name) ? "" : "opacity:0.6"}">${name}</button>`,
 		).join("")}
-		<label title="${looped() ? "The loop's length in seconds" : "The game stretches this clip over the phase it shows, so the length only sets the scale of its keys' times. The hurt clip is the exception: it plays in seconds."}">Length <input id="rgLen" type="number" min="0.05" step="0.05" value="${len}"></label>
-		<span id="rgClock" style="font-variant-numeric:tabular-nums"></span>
+		<span class="gap"></span>
 		<select id="rgCopyClip" title="Replace this clip with a copy of another"><option value="">Copy from…</option>${CLIPS.filter(
 			(n) => n !== view.clip && p.clips?.[n],
 		)
 			.map((n) => `<option>${n}</option>`)
 			.join("")}</select>
 		<button type="button" id="rgClearClip" ${c ? "" : "disabled"} title="Remove every key of this clip">Clear clip</button></div>
-		<div id="rgTracks"><div class="track ruler"><span></span><div class="lane" data-lane="">${ticks.join("")}</div></div>
+		<div class="rg-buttons">${undoButton}
+		<button type="button" id="rgKeyPrev" title="To the selected piece's key before this time (with no piece selected, any key)">◀ Key</button>
+		<button type="button" id="rgKeyAdd" title="Key the selected piece's pose here (K)">+ Key</button>
+		<button type="button" id="rgKeyDel" title="Remove the selected piece's key here (Delete)">− Key</button>
+		<button type="button" id="rgKeyNext" title="To the selected piece's key after this time (with no piece selected, any key)">Key ▶</button>
+		<span id="rgClock" title="Where the playhead is" style="font-variant-numeric:tabular-nums;min-width:5em;margin:0 6px"></span>
+		<label title="Changing it keeps every key at the same share of the clip">Length (s) <input id="rgLen" type="number" min="0.05" step="0.05" value="${len}"></label></div>
+		<p class="about">${timing}</p>
+		<div id="rgTrackBox"><div id="rgTracks"><div class="track ruler"><span></span><div class="lane" data-lane="">${ticks.join("")}</div></div>
 		${p.bones
 			.map(
 				(b) =>
@@ -909,7 +1061,14 @@ export async function addRigEditor(store, game) {
 				)
 				.join("")}</div></div>`,
 			)
-			.join("")}<div id="rgHead"></div></div>`;
+			.join("")}<div id="rgHead"></div></div></div>`;
+		time.querySelector("#rgTrackBox").scrollTop = scrolled;
+		if (focused) time.querySelector(`#${focused}`)?.focus();
+		time.querySelector("#rgUndo").onclick = undo;
+		time.querySelector("#rgKeyAdd").onclick = addKey;
+		time.querySelector("#rgKeyDel").onclick = deleteKey;
+		time.querySelector("#rgKeyPrev").onclick = () => stepKey(-1);
+		time.querySelector("#rgKeyNext").onclick = () => stepKey(1);
 		for (const b of time.querySelectorAll("[data-clip]"))
 			b.onclick = () => {
 				view.clip = b.dataset.clip;
@@ -1002,13 +1161,10 @@ export async function addRigEditor(store, game) {
 				};
 			};
 		}
-		for (const dot of time.querySelectorAll("[data-key-of]"))
-			dot.classList.toggle(
-				"on",
-				dot.dataset.keyOf === view.bone &&
-					Math.abs(keysOf(view.bone)[+dot.dataset.i].t - view.t) < 2e-3,
-			);
+		refresh();
 	}
+	/** The clip the timeline was built for: a script can change `view.clip` by itself. */
+	let builtClip = null;
 
 	function buildAll() {
 		buildSide();
@@ -1411,8 +1567,7 @@ export async function addRigEditor(store, game) {
 		if (typing && e.target.type !== "range") return;
 		if (e.key === " ") {
 			e.preventDefault();
-			view.playing = !view.playing;
-			buildBar();
+			setPlaying(!view.playing);
 		} else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
 			if (typing) return;
 			e.preventDefault();
@@ -1426,10 +1581,7 @@ export async function addRigEditor(store, game) {
 			buildTimeline();
 			buildKey();
 		} else if (e.key.toLowerCase() === "k" && bone()) {
-			snap();
-			ensureKey();
-			keysChanged();
-			buildKey();
+			addKey();
 		} else if (e.key === "Delete") deleteKey();
 	});
 
@@ -1446,7 +1598,44 @@ export async function addRigEditor(store, game) {
 	await rebake();
 
 	let started = false;
-	const tick = (dt) => {
+	/** The game's characters, as [is it an enemy, x, y]. */
+	function characters() {
+		const n = core.jr_anim_count();
+		const a = new Float32Array(
+			core.memory.buffer,
+			core.jr_anims_ptr(),
+			n * ANIM_FLOATS,
+		);
+		return Array.from({ length: n }, (_, i) => [
+			a[i * ANIM_FLOATS + ANIM.WHO] !== 0,
+			a[i * ANIM_FLOATS + ANIM.X],
+			a[i * ANIM_FLOATS + ANIM.Y],
+		]);
+	}
+	/** Follow the character being edited through a scene, leaning towards the other one as far as it stays in view. */
+	function follow(dt, shown) {
+		const enemy = view.rig !== "player";
+		const all = characters();
+		const me = all.find((c) => c[0] === enemy);
+		const jumped = stage.time < eyeAt || stage.time > eyeAt + 0.25;
+		eyeAt = stage.time;
+		// Killed: stay on its remains.
+		if (!me) return;
+		const other = all.find((c) => c[0] !== enemy) ?? me;
+		const margin = view.rig === "elite" ? 95 : 60;
+		const lean = (d, size) => {
+			const most = Math.max(0, size / 2 - margin);
+			return Math.min(most, Math.max(-most, d / 2));
+		};
+		const at = [
+			me[1] + lean(other[1] - me[1], shown.w),
+			me[2] - LOOK_UP + lean(other[2] - me[2], shown.h),
+		];
+		const k = !eye || jumped ? 1 : 1 - Math.exp(-6 * dt);
+		eye = eye ? eye.map((v, i) => v + (at[i] - v) * k) : at;
+	}
+	/** Every frame, with the time since the last and the size of the game's view in world units. */
+	const tick = (dt, shown) => {
 		// The title screen resets the core after this page is set up, so the scene starts on the first frame.
 		if (!started) {
 			started = true;
@@ -1460,10 +1649,10 @@ export async function addRigEditor(store, game) {
 			if (view.t >= len) view.t = len > 0 ? view.t % len : 0;
 		}
 		const p = preset();
+		// The view looks at the puppet, not at the player the core's own camera follows, so have the core draw well
+		// beyond its own view.
+		core.jr_set_view(4000, 4000);
 		if (view.show === "hold") {
-			// The view looks at the puppet, not at the player the core's own camera follows, so have the core
-			// draw well beyond its own view.
-			core.jr_set_view(4000, 4000);
 			// The scene only keeps the line boil and the paper alive; the puppet is held in the clip.
 			core.jr_rig_preview(
 				rigId(view.rig),
@@ -1474,7 +1663,11 @@ export async function addRigEditor(store, game) {
 		} else {
 			core.jr_rig_preview(rigId(view.rig), -1, 0);
 			stage.step(step);
+			follow(dt, shown);
 		}
+		if (view.clip !== builtClip) buildTimeline();
+		if (view.playing !== builtPlaying) buildBar();
+		refresh();
 		drawPieces();
 		const head = time.querySelector("#rgHead");
 		if (head) {
@@ -1487,30 +1680,24 @@ export async function addRigEditor(store, game) {
 			}
 		}
 		const clock = time.querySelector("#rgClock");
-		if (clock) clock.textContent = `${view.t.toFixed(2)} s`;
+		if (clock) clock.textContent = `At ${view.t.toFixed(2)} s`;
 		note.textContent =
 			view.note ||
+			(view.show !== "hold"
+				? `${view.playing ? "Playing" : "Paused in"} a game scene on its own time, ${Math.min(stage.time, stage.length).toFixed(2)} of ${stage.length.toFixed(2)} s.${p ? ` The timeline below still edits the ${view.clip} clip.` : ""}`
+				: "") ||
 			(p
 				? `${view.rig} plays "${p.name}": ${p.bones.length} pieces, seams ${p.seams ?? "cut"}${p.fps > 0 ? `, ${p.fps} poses a second` : ""}. Drag a piece in the drawing to pose it at the playhead.`
 				: `${view.rig} is one sheet of paper.`);
 		return true;
 	};
 	tick.zoom = () => view.zoom;
-	/** Where the game's view looks while a puppet is held in a clip, in world units: at that puppet (the player,
-	 * or the one enemy of the scene). Null while a scene of the game plays, which the game's own camera follows. */
+	/** Where the game's view looks, in world units: at the puppet being edited (the player, or the one enemy of the
+	 * scene). Null when there is none to look at. */
 	tick.look = () => {
-		if (view.show !== "hold") return null;
-		const n = core.jr_anim_count();
-		const a = new Float32Array(
-			core.memory.buffer,
-			core.jr_anims_ptr(),
-			n * ANIM_FLOATS,
-		);
-		const enemy = view.rig === "player" ? 0 : 1;
-		for (let i = 0; i < n; i++)
-			if ((a[i * ANIM_FLOATS + ANIM.WHO] !== 0 ? 1 : 0) === enemy)
-				return [a[i * ANIM_FLOATS + ANIM.X], a[i * ANIM_FLOATS + ANIM.Y] - 28];
-		return null;
+		if (view.show !== "hold") return eye;
+		const me = characters().find((c) => c[0] === (view.rig !== "player"));
+		return me ? [me[1], me[2] - LOOK_UP] : null;
 	};
 	// For scripted checks and screenshots (window.jadereaper.rig): the page's state, its scene, and whether a bake
 	// is still running. Set `view.playing` false and `view.clip`, `view.t` to hold a pose, or step `stage` by hand.
