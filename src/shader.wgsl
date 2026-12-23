@@ -30,10 +30,16 @@ struct Globals {
   touch_b: vec4f,  // share of spikes left out, then unused
 };
 
-// The instance's part is id + 64 * pose (core/src/defs.rs, PART_SLOTS), so traced parts show their own
+// The instance's part is id + 128 * pose (core/src/defs.rs, PART_SLOTS), so traced parts show their own
 // line boil pose. Parts without poses have the same rect in every pose slot.
-const PART_SLOTS = 64;
-const RECTS = 512;      // PART_SLOTS * MAX_POSES
+const PART_SLOTS = 128;
+const RECTS = 1024;     // PART_SLOTS * MAX_POSES
+// Past the rects, the part carries a flag for a piece of a jointed puppet (NO_SHADOW and SHADOW_ONLY in
+// core/src/defs.rs): 1 draws everything but its ground shadow, 2 only its ground shadow, 3 neither its ground
+// shadow nor its paper edge.
+const NO_SHADOW = 1;
+const SHADOW_ONLY = 2;
+const NO_SHADOW_NO_EDGE = 3;
 
 struct PartRects {
   uv: array<vec4f, RECTS>,   // atlas rect per part id and pose (x, y, w, h); w = 0 means no image
@@ -436,6 +442,9 @@ fn vs(@builtin(vertex_index) vi: u32,
     vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0),
     vec2f(-1.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0));
   let layer = vi / SHEET_VERTS;
+  let raw = i32(b.y + 0.5);
+  let slot = raw % RECTS;
+  let flag = raw / RECTS;
   let is_shadow = layer == 0u;
   let is_edge = layer >= 1u && layer <= EDGE_LAYERS;
   let k = vi % SHEET_VERTS;
@@ -481,16 +490,18 @@ fn vs(@builtin(vertex_index) vi: u32,
       let dl = vec2f(delta.x * ey.y - delta.y * ey.x, ex.x * delta.y - ex.y * delta.x) / det;
       o.under = vec2f((l.x + dl.x) * flip, l.y + dl.y);
     }
-    if (isFlat(i32(b.y + 0.5) % PART_SLOTS)) { w = vec2f(1e6); }   // flat parts cast no shadow
+    // Flat parts cast no shadow, and a jointed puppet's pieces cast theirs from their shadow-only copies.
+    if (isFlat(slot % PART_SLOTS) || flag == NO_SHADOW || flag == NO_SHADOW_NO_EDGE) { w = vec2f(1e6); }
   } else {
     w.y -= lift;
     // Flat ink has no thickness, and a thickness of zero draws no edge.
-    if (is_edge && (G.thick <= 0.0 || isFlat(i32(b.y + 0.5) % PART_SLOTS))) { w = vec2f(1e6); }
+    if (is_edge && (G.thick <= 0.0 || isFlat(slot % PART_SLOTS))) { w = vec2f(1e6); }
+    if (flag == SHADOW_ONLY || (is_edge && flag == NO_SHADOW_NO_EDGE)) { w = vec2f(1e6); }
   }
   let ndc = (w - G.cam) / (G.view * 0.5);
   o.pos = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
   o.half = half;
-  o.misc = vec4f(select(select(0.0, 2.0, is_edge), 1.0, is_shadow), b.yzw);
+  o.misc = vec4f(select(select(0.0, 2.0, is_edge), 1.0, is_shadow), f32(slot), b.zw);
   o.color = c;
   o.side = vec2f(facing, shade);
   // Depth in puppet heights; a part outside any puppet (reach 0) stays at zero and never fades.
@@ -500,8 +511,27 @@ fn vs(@builtin(vertex_index) vi: u32,
 
 fn img(rect: vec4f, q: vec2f) -> vec4f {
   let inside = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
-  let t = textureSampleLevel(atlas, samp, rect.xy + clamp(q, vec2f(0.0), vec2f(1.0)) * rect.zw, 0.0);
+  let t = textureSampleLevel(atlas, samp, rect.xy + clamp(q, vec2f(0.0), vec2f(1.0)) * vec2f(rect.z, abs(rect.w)), 0.0);
   return t * inside;
+}
+
+// A rect with a negative height holds an image with its paper margin drawn in, in a marker colour (RIM, which
+// src/characters.js paints it with). A piece of a jointed puppet whose seams are joined is baked like this, so the
+// margin follows the drawing's own outline and stops at the cuts between pieces. A colour rather than a level of
+// alpha, because a cut's soft edge has every level of alpha and must not read as margin.
+fn rimmed(rect: vec4f) -> bool { return rect.w < 0.0; }
+const RIM = vec3f(1.0, 0.992, 0.0);
+// How much of a rimmed image's texel is margin: the marker is the only colour with red and no blue (paper and
+// ink have 0.035 more red than blue).
+fn rimOf(t: vec4f) -> f32 { return clamp((t.r - t.b - 0.035 * t.a) / 0.965, 0.0, t.a); }
+// The texel with its margin taken out: the drawing's colour and cover. The colour is divided by the cover, so the
+// edge of a cut keeps the paper's colour instead of darkening towards the clear texels beside it; the pieces lie
+// on each other, where a darker edge would draw the cut. (That is exact because the bake cuts hard: no texel of
+// a cut is part clear.)
+fn rimless(t: vec4f) -> vec4f {
+  let m = rimOf(t);
+  let a = t.a - m;
+  return vec4f(min((t.rgb - m * RIM) / max(a, 0.004), vec3f(1.0)), a);
 }
 
 // How much of a cutout part's paper, its shape and white margin, covers part-space point p.
@@ -509,6 +539,7 @@ fn paperCover(slot: i32, part: i32, p: vec2f, h: vec2f, seed: f32) -> f32 {
   let rect = P.uv[clamp(slot, 0, RECTS - 1)];
   if (rect.z > 0.0) {
     let q = p / h * 0.5 + 0.5;
+    if (rimmed(rect)) { return img(rect, q).a; }
     let r = G.margin / (2.0 * h);
     var mx = img(rect, q).a;
     for (var k = 0; k < 8; k++) {
@@ -530,7 +561,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
 // The colour of one pixel of a paper part. Its own function so the 3D scene views (src/scenes/, #71) can draw the
 // same paper from their own vertex shaders.
 fn paperColor(i: VOut) -> vec4f {
-  let slot = i32(i.misc.y + 0.5);
+  let slot = i32(i.misc.y + 0.5) % RECTS;
   let part = slot % PART_SLOTS;
   let seed = i.misc.w;
   let flash = i.misc.z;
@@ -552,7 +583,8 @@ fn paperColor(i: VOut) -> vec4f {
     // see-through (a flickering player), take out the part the sheet's paper would have covered.
     var sh = 0.0;
     if (rect.z > 0.0) {
-      sh = img(rect, i.p / h * 0.5 + 0.5).a;
+      let t = img(rect, i.p / h * 0.5 + 0.5);
+      sh = select(t.a, rimless(t).a, rimmed(rect));
     } else {
       sh = smoothstep(3.0, -3.0, shape(part, i.p, h, seed).d - G.margin);
     }
@@ -586,16 +618,21 @@ fn paperColor(i: VOut) -> vec4f {
   var margin = 0.0;   // coverage including the white margin
   var ink = 0.0;      // how much of the front is ink, for the back to show through
   var col = i.color.rgb;
+  var share = -1.0;   // the coloured shape's share of the cover, when it is not `fill` itself
 
   if (rect.z > 0.0) {
     // Image override from the atlas.
-    let t = img(rect, p / h * 0.5 + 0.5);
+    var t = img(rect, p / h * 0.5 + 0.5);
+    if (rimmed(rect)) { t = rimless(t); }
     fill = t.a;
     // A dyed image (the ooze) is coloured in: its white shows the part's colour, its ink stays ink.
     col = select(t.rgb, t.rgb * i.color.rgb, isDyed(part));
     if (!flat_part) {
       margin = paperCover(slot, part, p, h, seed);
-      ink = smoothstep(0.3, 0.12, luma(t.rgb)) * t.a;
+      ink = smoothstep(0.3, 0.12, luma(t.rgb)) * fill;
+      // A rimmed image's margin is its own texels, so along a cut, where the cover thins and no margin is drawn,
+      // the drawing's share of what is covered stays whole.
+      if (rimmed(rect)) { share = clamp(fill / max(margin, 0.004), 0.0, 1.0); }
     }
   } else {
     let s = shape(part, p, h, seed);
@@ -627,7 +664,7 @@ fn paperColor(i: VOut) -> vec4f {
 
   // White paper, or for a tinted part (a chip of the ground) paper of its own colour, front margin and back alike.
   let paper = select(PAPER, i.color.rgb, isTinted(part)) * (0.95 + 0.07 * grain);
-  var rgb = mix(paper, mix(col, vec3f(1.0), flash * 0.85), fill);
+  var rgb = mix(paper, mix(col, vec3f(1.0), flash * 0.85), select(fill, share, share >= 0.0));
   if (i.side.x < 0.0) {
     // The back: plain paper, with the front's ink showing through. The sheet is seen from behind, so it shows
     // mirrored without flipping anything here.

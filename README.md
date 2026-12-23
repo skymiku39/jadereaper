@@ -62,6 +62,8 @@ Characters are puppets made of rigid paper parts, not sprite sheets, placed by r
 
 The renderer adds the rest to every part: an ink outline, a white cutout margin, a drop shadow and paper grain. Hand-traced characters get a per-stroke line boil like stop-motion, each character with its own rate, pose count and line shape (`BOIL` in `src/characters.js`, tuned in the boil gallery, `?boil`); see [docs/character-art-pipeline.md](docs/character-art-pipeline.md). Parts are drawn in code as signed distance shapes, and any part can be swapped for your own PNG. See [assets/parts/README.md](assets/parts/README.md).
 
+The four hand-traced characters are also jointed: each drawing is cut into a few pieces (a head, ears, a tail, an arm) that turn about pins, with keyframed clips for standing, walking, winding up, striking, recovering, being hit, dying and rolling. Each character has three presets to pick from: "Paper doll" (pieces cut apart with their own paper margin, like a jumping jack), "Bouncy" (one sheet that squashes and stretches, with no visible joints) and "Stop motion" (snappy poses held at 8 frames a second). The pieces are baked from the same drawing at load time and the clips are played by the core (`core/src/bones.rs`). Open the game with `?rig` to compare the presets and edit them.
+
 The UI is HTML and CSS over the canvas: torn-edge paper sheets, tags and cards, a hand-written font and a vermilion seal, using two SVG filters defined in `index.html`.
 
 ## Layout
@@ -84,6 +86,7 @@ The UI is HTML and CSS over the canvas: torn-edge paper sheets, tags and cards, 
 | `src/sounds.js` | The sound gallery (`?sounds`) for tuning those recipes and uploading samples |
 | `src/boilgallery.js` | The line boil gallery (`?boil`) for tuning each traced character's boil, with the characters in the game's renderer and a close-up of their drawings |
 | `src/fxgallery.js` | The comic effects gallery (`?fx`) for tuning the hit effects (`core/src/comic.rs`) and hit-stop |
+| `src/rigs.js`, `src/rigeditor.js` | The jointed rigs: the rig files' checks and the maths shared with the core, and the rig editor (`?rig`) for cutting a character into pieces and keying its clips |
 | `src/voices.js` | The sound gallery's voice-line picker: chance, priority and 5 to 10 clips per event, picked from the clip gallery |
 | `src/stage.js` | The sound gallery's scenes, replayed by the core (`core/src/stage.rs`) |
 | `src/scenes/` | The 3D scene experiment (#71): five views that put the paper puppets into a 3D world, picked with `?scene=1` to `?scene=5`. See [src/scenes/README.md](src/scenes/README.md) |
@@ -92,6 +95,7 @@ The UI is HTML and CSS over the canvas: torn-edge paper sheets, tags and cards, 
 | `src/data.js` | State indices and button bits, and the generated tables from `src/content.js` |
 | `src/content.js`, `src/content.wgsl` | Generated from `content/game.json` |
 | `assets/parts.json` | Optional image overrides for parts |
+| `assets/rigs.json`, `assets/rigs/` | The jointed rigs: which preset each character uses, and one file per character with its presets (pieces and keyframed clips) |
 | `assets/fonts/` | Bundled UI fonts, cut down to the game's characters, with their licenses |
 | `tools/` | The content generator, font subset and check scripts, the local server, the smoke test and the Lightbox |
 
@@ -158,6 +162,7 @@ Most content is data in `content/game.json`; run `./build.sh` after changing it.
 - New language: add its code to `LANGS` and a table to `STRINGS` in `src/i18n.js`, and to start new players in it, set `DEFAULT_LANG`.
 - New part shape: add a part to `parts` in `content/game.json` and a `case P_<NAME>` in `shape()` in `src/shader.wgsl`; a part without a case is drawn as an ellipse.
 - Comic hit effects (touch marks and their shape, the paper star and hit-stop): tune them in the comic effects gallery (`?fx`), press "Copy values" and paste the `comic` block over the one in `content/game.json`.
+- Jointed rigs: open the rig editor (`?rig`), pick a character and a preset, and edit its pieces and clips. Edits are saved in the browser and `?debug` plays the game with them. To make them the defaults, press "Download" and put the file over the character's one in `assets/rigs/`, and press "Copy rigs.json" and paste it over `assets/rigs.json` to change which preset each character uses (`"preset": null` turns a character's joints off). The format is described in [docs/character-art-pipeline.md](docs/character-art-pipeline.md); `npm test` checks the files.
 - New or changed sound: tune it in the sound gallery (`?sounds`), press "Copy values" and paste the list over `sounds` in `content/game.json`. A new event needs a sound of the same name there; the menus use `ui` and `confirm`.
 - Recorded sound: with `npm start` running and ffmpeg installed, drop the file on the sound gallery (or press "+ sample") and pick its license, `own` or `CC0`. The server converts it to mono MP3, saves it into `assets/sounds/` and lists it in `assets/sounds/SOURCES.md`; commit both along with the copied values. Files are limited to 200 KB each and 2 MB in all ([decision 0009](docs/decisions/0009-audio-files-for-sounds.md)).
 - Voice lines: in the sound gallery, select an event and press "+ Add voice lines". With `npm start`, ffmpeg and a checkout of `jipandan-clip-gallary` next to this one (or `CLIP_GALLERY` set to it), the card lists that event's clips from the clip gallery by use case: listen, add the best 5 to 10, and set how often the event speaks and its priority. "Copy values" copies the `voices` list with the `sounds` list; commit the new `voice-*.mp3` files and `SOURCES.md` with them, and delete any voice file you removed again ([decision 0010](docs/decisions/0010-voice-lines.md)).

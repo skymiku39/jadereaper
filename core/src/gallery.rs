@@ -187,6 +187,7 @@ impl Game {
                     [INK[0], INK[1], INK[2], 0.15],
                 );
                 let p3 = pose(rig, &self.sheet_pose[r], &a, gait);
+                let bones = self.bone_pose(r, &a, gait);
                 self.draw_rig(
                     rig,
                     p3,
@@ -204,6 +205,7 @@ impl Game {
                             turn,
                             ..Sheet::FLAT
                         },
+                        bones,
                     },
                 );
             }

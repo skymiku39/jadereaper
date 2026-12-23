@@ -18,7 +18,8 @@ pub struct Inst {
     pub hw: f32,
     pub hh: f32,
     pub rot: f32,
-    /// Part id plus `PART_SLOTS` times the line boil pose (see `Game::put`).
+    /// Part id plus `PART_SLOTS` times the line boil pose (see `Game::put`), plus `SHADOW_ONLY` or `NO_SHADOW`
+    /// for a piece of a jointed puppet.
     pub part: f32,
     /// 0..1, flashes the part white when hit.
     pub flash: f32,
@@ -107,9 +108,17 @@ pub const N_OVERLAY: f32 = 4.0;
 
 /// Part ids run below this. The instance's part is `id + PART_SLOTS * pose`, so the renderer can pick each
 /// pose's image of a traced part while the shader still finds the shape from `part % PART_SLOTS`.
-pub const PART_SLOTS: f32 = 64.0;
+pub const PART_SLOTS: f32 = 128.0;
 /// Most line boil poses a part can have; the rect table holds `PART_SLOTS * MAX_POSES` entries.
 pub const MAX_POSES: u32 = 8;
+/// Added to an instance's part (past every `id + PART_SLOTS * pose`) to draw only its ground shadow, or
+/// everything but it. A jointed puppet's pieces overlap, so their shadows are all drawn first and none falls
+/// on another piece. `RECTS` and the flags in `src/shader.wgsl` must match.
+pub const SHADOW_ONLY: f32 = 2.0 * PART_SLOTS * MAX_POSES as f32;
+pub const NO_SHADOW: f32 = PART_SLOTS * MAX_POSES as f32;
+/// No ground shadow and no paper edge either: a piece whose seams are joined to the pieces under it, which show
+/// the puppet's edge along its outline. A cut inside the drawing then has no thickness.
+pub const NO_SHADOW_NO_EDGE: f32 = 3.0 * PART_SLOTS * MAX_POSES as f32;
 
 pub const STATE_FLOATS: usize = 64;
 

@@ -1,0 +1,27 @@
+{
+	"player": {
+		"rig": "normal-jipandan",
+		"host": "player_body",
+		"preset": "bounce"
+	},
+	"blot": {
+		"rig": "mon1",
+		"host": "blot",
+		"preset": "bounce"
+	},
+	"wisp": {
+		"rig": "mon2",
+		"host": "wisp",
+		"preset": "bounce"
+	},
+	"brute": {
+		"rig": "mon3",
+		"host": "brute",
+		"preset": "bounce"
+	},
+	"elite": {
+		"rig": "mon3",
+		"host": "elite",
+		"preset": "bounce"
+	}
+}

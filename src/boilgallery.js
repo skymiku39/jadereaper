@@ -12,6 +12,7 @@ import {
 	boilOf,
 	tracedCharacters,
 } from "./characters.js";
+import { sendRigs } from "./rigs.js";
 import { createStage, SCENES } from "./stage.js";
 
 /** The sections of the settings, in order, each with a line saying what it is for. */
@@ -233,9 +234,11 @@ export function tunedBoil(saved) {
 	return out;
 }
 
-/** Send each traced part's boil rate and pose count from the renderer's last bake to the core. */
+/** Send what the renderer's last bake made to the core: each traced part's boil rate and pose count, and the
+ * jointed rigs it cut into pieces (the two go together, since a rig's pieces are parts that boil). */
 export function sendBoil(core, renderer) {
 	for (const b of renderer.boil) core.jr_set_part_boil(b.id, b.fps, b.poses);
+	sendRigs(core, renderer.rigs.list, renderer.rigs.clear);
 }
 
 /** Set up the page. `game` gives the core, the canvas and the renderer. Returns the frame tick. */
@@ -295,9 +298,11 @@ export async function addBoilGallery(store, game) {
 			const boil = current();
 			await renderer.rebake({ ...BAKE }, boil);
 			sendBoil(core, renderer);
-			close = (
-				await bakeCharacters(PART_IDS, BAKE, boil, view.character)
-			).filter((b) => b.poses);
+			close =
+				// The close-up shows each drawing whole, not cut into a jointed rig's pieces.
+				(
+					await bakeCharacters(PART_IDS, BAKE, boil, view.character, false)
+				).filter((b) => b.poses);
 		} while (again);
 		baking = false;
 	}

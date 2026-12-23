@@ -77,7 +77,7 @@ impl Game {
         }
         let (gx, gy, kind, who) = self.note.unwrap_or((x, y + hh, N_AUTO, 0.0));
         self.notes.push([gx, gy, kind, who]);
-        let part = part + PART_SLOTS * self.boil_pose(part, seed) as f32;
+        let part = part + PART_SLOTS * self.boil_pose(part, seed) as f32 + self.part_flag;
         self.inst.push(Inst {
             x,
             y,
@@ -152,6 +152,19 @@ impl Game {
                 *v = if value.is_finite() { value } else { 0.0 };
             }
         }
+    }
+
+    /// Where a rig's jointed puppet is for an animation record: the clip the record calls for, or the one the rig
+    /// editor is holding it in. `None` for a rig with no skeleton.
+    pub(crate) fn bone_pose(
+        &self,
+        rig: usize,
+        a: &Anim,
+        g: Gait,
+    ) -> Option<(usize, crate::bones::BonePose)> {
+        let sk = self.skeletons.get(rig)?.as_ref()?;
+        let (clip, t) = self.rig_preview[rig].unwrap_or_else(|| sk.clip_for(a, g));
+        Some((rig, sk.pose(clip, t)))
     }
 
     /// Move each character's drawn facing towards its real one. Turning round is a quick turn through edge-on
@@ -753,9 +766,9 @@ impl Game {
             x: c.x,
             y: c.y,
             face: c.face,
-            phase: crate::anim::A_HURT,
-            k: 0.0,
-            len: 0.0,
+            phase: crate::anim::A_DYING,
+            k: (c.t / crate::twist::DEATH_TIME).clamp(0.0, 1.0),
+            len: crate::twist::DEATH_TIME,
             cancel: -1.0,
             dx: c.face,
             dy: 0.0,
@@ -766,15 +779,12 @@ impl Game {
             hit_age: 1e6,
             twist: c.spin.at(c.t),
         };
-        let p3 = pose(
-            rig,
-            &self.sheet_pose[k.rig],
-            &a,
-            Gait {
-                clock: self.anim + c.seed * 7.0,
-                ..Gait::default()
-            },
-        );
+        let gait = Gait {
+            clock: self.anim + c.seed * 7.0,
+            ..Gait::default()
+        };
+        let p3 = pose(rig, &self.sheet_pose[k.rig], &a, gait);
+        let bones = self.bone_pose(k.rig, &a, gait);
         self.put(
             c.x,
             c.y,
@@ -805,6 +815,7 @@ impl Game {
                     None
                 },
                 sheet: Sheet::FLAT,
+                bones,
             },
         );
         self.note = None;
@@ -839,17 +850,14 @@ impl Game {
         let mut a = self.anims[1 + i];
         let (face, flip) = self.facing(&a);
         a.face = face;
-        let p3 = pose(
-            rig,
-            &self.sheet_pose[k.rig],
-            &a,
-            Gait {
-                clock: self.anim + e.seed * 7.0,
-                steps: self.anim * rate + e.seed * 7.0,
-                lean,
-                hop: -3.0,
-            },
-        );
+        let gait = Gait {
+            clock: self.anim + e.seed * 7.0,
+            steps: self.anim * rate + e.seed * 7.0,
+            lean,
+            hop: -3.0,
+        };
+        let p3 = pose(rig, &self.sheet_pose[k.rig], &a, gait);
+        let bones = self.bone_pose(k.rig, &a, gait);
         let mut y = e.y;
         if e.kind == K_DRAGON && e.phase == Phase::Windup && mv.special == Special::Dive {
             // Up into the air before the dive.
@@ -894,6 +902,7 @@ impl Game {
                     turn: flip,
                     ..Sheet::FLAT
                 },
+                bones,
             },
         );
         if boss.is_some_and(|b| b.enraged()) {
@@ -1040,17 +1049,14 @@ impl Game {
         let mut a = self.anims[0];
         let (face, flip) = self.facing(&a);
         a.face = face;
-        let p3 = pose(
-            &RIGS[RG_PLAYER],
-            &self.sheet_pose[RG_PLAYER],
-            &a,
-            Gait {
-                clock: self.anim,
-                steps,
-                lean,
-                hop,
-            },
-        );
+        let gait = Gait {
+            clock: self.anim,
+            steps,
+            lean,
+            hop,
+        };
+        let p3 = pose(&RIGS[RG_PLAYER], &self.sheet_pose[RG_PLAYER], &a, gait);
+        let bones = self.bone_pose(RG_PLAYER, &a, gait);
         let s = self.draw_scale[0];
         let shadow = [INK[0], INK[1], INK[2], 0.22];
         self.put(
@@ -1082,6 +1088,7 @@ impl Game {
                     turn: flip,
                     ..Sheet::FLAT
                 },
+                bones,
             },
         );
         self.note = None;

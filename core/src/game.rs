@@ -230,6 +230,14 @@ pub struct Game {
     pub debug_spin: bool,
     /// Each rig's 3D pose numbers, from `RIGS`; the ?debug sliders change them. Drawing only.
     pub sheet_pose: [SheetPose; N_RIGS],
+    /// Each rig's jointed puppet, when the host has sent one (`crate::bones`, `jr_rig_*`). Drawing only.
+    pub skeletons: [Option<crate::bones::Skeleton>; N_RIGS],
+    /// The rig editor's preview: every puppet of a rig holds this clip at this time. Drawing only.
+    pub rig_preview: [Option<(usize, f32)>; N_RIGS],
+    /// The last pose the rig editor asked for (`jr_rig_pose`), for it to read back.
+    pub(crate) pose_out: crate::bones::BonePose,
+    /// Added to the part of the next instances: `SHADOW_ONLY` or `NO_SHADOW` (`defs.rs`), or 0.
+    pub(crate) part_flag: f32,
     /// Each character's drawn facing mid-turn, by (who, id) from its animation record: -1..1, edge-on at 0.
     /// Drawing only; not in `state_hash`.
     pub(crate) flips: Vec<((f32, f32), f32)>,
@@ -357,6 +365,10 @@ impl Game {
             boil: [(4.0, MAX_POSES); PART_SLOTS as usize],
             debug_spin: false,
             sheet_pose: core::array::from_fn(|i| RIGS[i].sheet),
+            skeletons: core::array::from_fn(|_| None),
+            rig_preview: [None; N_RIGS],
+            pose_out: [crate::bones::Affine::ID; crate::bones::MAX_BONES],
+            part_flag: 0.0,
             flips: Vec::new(),
             flip_clock: 0.0,
             gallery: false,

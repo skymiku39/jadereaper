@@ -19,6 +19,9 @@ const MAX_PARTS = MAX_CORE + MAX_EXTRA;
 const SHEET_VERTS = 48;
 const DECAL_VERTS = 384; // DECAL_N * DECAL_N * 6 in kit.wgsl
 export const MAX_PROPS = 64;
+/** Part ids run below this, and the rect table holds this many rows (PART_SLOTS and RECTS in src/shader.wgsl). */
+const PART_SLOTS = 128;
+const PART_RECTS = PART_SLOTS * 8;
 const SCENE_FLOATS = 72 + MAX_PROPS * 4;
 const DEPTH_FORMAT = "depth24plus-stencil8";
 const SAMPLES = 4;
@@ -407,7 +410,7 @@ export function createKit(base, core) {
 		]),
 	);
 	const flatBody = base.code.match(/fn isFlat[^{]*\{([^}]*)\}/)?.[1] ?? "";
-	const FLAT = new Uint8Array(64);
+	const FLAT = new Uint8Array(PART_SLOTS);
 	for (const m of flatBody.matchAll(/P_\w+/g)) FLAT[PART[m[0]]] = 1;
 
 	const sceneData = new Float32Array(SCENE_FLOATS);
@@ -866,7 +869,11 @@ export function createKit(base, core) {
 		for (let i = 0; i < count; i++) {
 			const o = i * INST_FLOATS;
 			const n = i * CORE_NOTE_FLOATS;
-			const part = (inst[o + 5] % 64) | 0;
+			// A jointed puppet's pieces come twice (core/src/defs.rs): once as only their ground shadow, which a
+			// view throws itself, and once flagged as casting none. Skip the first and drop the flag.
+			const raw = inst[o + 5];
+			if (Math.floor(raw / PART_RECTS) === 2) continue;
+			const part = (raw % PART_SLOTS) | 0;
 			const kind = notes[n + 2];
 			// Flat ink, and paper lying on its back, lie on the ground; the rest stands on its ground point.
 			const lying = kind === NOTE.AUTO && (FLAT[part] || inst[o + 13] > 1);
@@ -874,6 +881,7 @@ export function createKit(base, core) {
 			const to = lying ? decals : sheets;
 			const k = to.n++;
 			to.inst.set(inst.subarray(o, o + INST_FLOATS), k * INST_FLOATS);
+			to.inst[k * INST_FLOATS + 5] = raw % PART_RECTS;
 			to.side.set(notes.subarray(n, n + CORE_NOTE_FLOATS), k * SIDE_FLOATS);
 			const who = notes[n + 3];
 			if (kind === NOTE.PUPPET) {

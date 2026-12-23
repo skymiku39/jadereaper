@@ -8,7 +8,8 @@
 // WebGPU, it checks that the "Cannot start" screen shows the WebGPU reason.
 // With WebGPU it then opens the sound gallery (?sounds), adds a voice to a sound, and checks that every button there
 // takes clicks at its own place, and loads each 3D scene view (?scene=1 to ?scene=5, #71), draws it behind the title
-// screen and in a run, and cycles to the next with V. Then it opens the Lightbox and checks that it loads cleanly.
+// screen and in a run, and cycles to the next with V. Then it opens the rig editor (?rig), shows every character in
+// each of its presets and makes a key. Then it opens the Lightbox and checks that it loads cleanly.
 //
 // A lost GPU device fails it too: the game cannot draw again after one, and says nothing on its own.
 //
@@ -237,6 +238,67 @@ try {
 				problems.push(`?scene=${n} had the problems listed here`);
 		}
 		outcome += `; ?scene=1 to ${SCENES} load and draw`;
+	}
+
+	if (
+		!outcome.startsWith("no WebGPU") &&
+		outcome !== "the game could not start"
+	) {
+		// The rig editor: every character's jointed puppet in each of its presets, posed by the core, and a key
+		// made with the keyboard.
+		const before = consoleErrors.length + problems.length;
+		await page.goto(`${url}?rig`);
+		await page.locator("#rgCanvas").waitFor({ timeout: TIMEOUT_MS });
+		const rigs = await page
+			.locator("#rgSide [data-rig]")
+			.evaluateAll((els) => els.map((el) => el.dataset.rig));
+		if (rigs.length < 5)
+			problems.push(`?rig: ${rigs.length} characters, expected 5`);
+		let presets = 0;
+		for (const rig of rigs) {
+			await page.locator(`#rgSide [data-rig="${rig}"]`).click();
+			const ids = await page
+				.locator("#rgSide [data-preset]")
+				.evaluateAll((els) => els.map((el) => el.dataset.preset));
+			for (const id of ids.filter(Boolean)) {
+				await page.locator(`#rgSide [data-preset="${id}"]`).click();
+				// The bake is done when the core has the preset's pieces.
+				const want = await page.locator("#rgSide [data-bone]").count();
+				try {
+					await page.waitForFunction(
+						([name, n]) =>
+							import("./src/content.js").then(
+								({ RIGS }) =>
+									window.jadereaper.core.jr_rig_pose(
+										RIGS.find((r) => r.name === name).id,
+										1,
+										0.2,
+									) === n,
+							),
+						[rig, want],
+						{ timeout: TIMEOUT_MS },
+					);
+					presets++;
+				} catch {
+					problems.push(`?rig: ${rig} never got the ${want} pieces of ${id}`);
+				}
+			}
+		}
+		await page.locator("#rgTracks [data-track]").first().click();
+		await page.locator('#rgTime [data-clip="strike"]').click();
+		const keys = () => page.locator("#rgTracks .key").count();
+		const had = await keys();
+		await page.locator('#rgTracks [data-lane=""]').click();
+		await page.locator("#rgCanvas").press("k");
+		if ((await keys()) !== had + 1)
+			problems.push("?rig: pressing K did not add a key at the playhead");
+		await page.locator("#rgCanvas").press("Control+z");
+		if ((await keys()) !== had)
+			problems.push("?rig: undo did not take the key back");
+		await page.locator("#rgResetAll").click();
+		if (consoleErrors.length + problems.length > before)
+			problems.push("?rig had the problems listed here");
+		else outcome += `; ?rig bakes and poses ${presets} presets`;
 	}
 
 	inGame = false;

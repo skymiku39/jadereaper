@@ -54,4 +54,42 @@ At start-up, `src/characters.js` draws each part mapped in `assets/characters.js
 
 Open the game with `?debug` for a panel of sliders that tune the bake (line width, sharpness), the look (paper margin, shadow), each character's drawn size and each monster's waddle (how far it tilts and how often it steps), while the game runs. "Spin puppets" turns, leans, lifts and bends every puppet, to check how the parts look as sheets in 3D. "Copy values" copies them as JSON, to make tuned values the defaults in `src/characters.js` and `src/renderer.js`.
 
+
+## Jointed rigs
+
+A character can be cut into pieces that move on their own. `assets/rigs.json` maps a rig of `content/game.json` to a file in `assets/rigs/`, the part its pieces stand in for and the preset in use:
+
+```json
+{ "blot": { "rig": "mon1.json", "host": "blot", "preset": "bounce" } }
+```
+
+A rig file holds the presets of one character part, in the drawing's own units with y down:
+
+```json
+{
+  "character": "mon1",
+  "part": "body",
+  "presets": [
+    {
+      "id": "doll", "name": "Paper doll", "about": "...",
+      "seams": "cut", "fps": 0, "flat": 0,
+      "bones": [
+        { "id": "body", "parent": null, "pivot": [512, 700], "z": 0, "rest": true },
+        { "id": "tail", "parent": "body", "pivot": [300, 640], "z": -1, "tab": 34, "cut": [[[250, 600], [320, 610], [300, 720]]] }
+      ],
+      "clips": {
+        "walk": { "len": 0.5, "keys": { "tail": [{ "t": 0, "rot": -14, "ease": "smooth" }, { "t": 0.25, "rot": 14 }] } }
+      }
+    }
+  ]
+}
+```
+
+- **Pieces** (`bones`, up to 8). One piece is the `rest`: everything no other piece cuts out. Every other piece has `cut`, a list of polygons, and turns about its `pivot`. `parent` chains them, and `z` orders them (higher is in front).
+- **`tab`** is for a piece that sticks out of the rest, like a head: the rest keeps none of the drawing under the cut except a disc of this radius at the pivot, like the tab a paper doll's limb is pinned to, so turning the piece opens no hole. `0` keeps nothing. Without `tab` the piece is cut from inside the drawing (a face, an eye).
+- **`seams`**: `"cut"` gives the rest and every piece with a `tab` its own paper margin and shadow edge, like separate cutouts; `"joined"` puts the margin only along the drawing's own outline, so the character reads as one sheet.
+- **`fps`** above 0 plays the clips at that many frames a second, for stop motion. **`flat`** is how much of the old whole-puppet poses (the walk tilt, the hurt lean) is kept under the clips, from 0 to 1.
+- **Clips**: `idle`, `walk`, `windup`, `strike`, `recover`, `hurt`, `die` and `roll`, each with a length in seconds and, per piece, keys of `t`, `rot` (degrees), `x`, `y`, `sx`, `sy` and an `ease` to the next key (`linear`, `smooth`, `hold`, `in`, `out`, `back`). Wind-up, strike, recover, die and roll are stretched over the time the game gives the action, hurt plays once from the hit, a walk cycle is two steps, and idle loops. A clip a preset leaves out holds the rest pose.
+
+Open the game with `?rig` for the rig editor. It shows the character in the game's renderer beside its drawing, where pieces are turned and moved by dragging (Turn, Move), cut polygons are drawn and reshaped (Cut), and "Apart" spreads the pieces to check the cuts. The timeline below has a lane per piece with its keys. Space plays, the arrow keys step, K adds a key, Delete removes it and Ctrl+Z undoes. Edits stay in the browser until the files from "Download" and "Copy rigs.json" are put into `assets/`; `?debug` plays the game with them.
 Open the game with `?boil` to tune each character's line boil on its own. The characters stand calm in the game's renderer, beside a close-up of the selected character's drawings that can play them, lay every drawing on top of the others (onion skin, which shows how far each line travels), or show them side by side. The sliders set how often the drawing changes and how many drawings it cycles through, how far strokes and fills move, how much a stroke's width changes, how much a line shifts as a whole or bends in waves (and how long those waves are), what ties one drawing to the others ("Between drawings": bends that travel round a loop through the drawings (flow), played in order or shuffled so the travel doesn't show (order), each bend at its own speed and direction (spin), every drawing an in-between of a few key wobbles (keys), or lines kept from the drawing before as if not redrawn (hold); all at 0, each drawing is its own random wobble), and which roll of random drawings to use (variant). "Start from" sets a whole look to fine-tune from, and "Showing: tuned" switches to the committed values to compare. Tuned values are kept in this browser and play in `?debug`; "Copy values" gives the `BOIL` block to paste into `src/characters.js`. The defaults (`BOIL_DEFAULT`, and `LINE_STYLE` in `src/boil.js`) are the boil every character had before; the Lightbox keeps them, and so does any character without its own entry in `BOIL`. Today every traced character has the same entry, tuned by the maintainer: a flowing boil at 6 drawings a second with long, gentle bends, played with each line in its own shuffled order. The "Flow pass" button under "Saved sets" brings back the maintainer's earlier tuning.

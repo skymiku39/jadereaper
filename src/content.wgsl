@@ -45,6 +45,46 @@ const P_SHARD: i32 = 40;
 const P_BURST: i32 = 41;
 const P_TOUCH: i32 = 42;
 const P_TOUCH_CUT: i32 = 43;
+const P_PLAYER_BONE_0: i32 = 64;
+const P_PLAYER_BONE_1: i32 = 65;
+const P_PLAYER_BONE_2: i32 = 66;
+const P_PLAYER_BONE_3: i32 = 67;
+const P_PLAYER_BONE_4: i32 = 68;
+const P_PLAYER_BONE_5: i32 = 69;
+const P_PLAYER_BONE_6: i32 = 70;
+const P_PLAYER_BONE_7: i32 = 71;
+const P_BLOT_BONE_0: i32 = 72;
+const P_BLOT_BONE_1: i32 = 73;
+const P_BLOT_BONE_2: i32 = 74;
+const P_BLOT_BONE_3: i32 = 75;
+const P_BLOT_BONE_4: i32 = 76;
+const P_BLOT_BONE_5: i32 = 77;
+const P_BLOT_BONE_6: i32 = 78;
+const P_BLOT_BONE_7: i32 = 79;
+const P_WISP_BONE_0: i32 = 80;
+const P_WISP_BONE_1: i32 = 81;
+const P_WISP_BONE_2: i32 = 82;
+const P_WISP_BONE_3: i32 = 83;
+const P_WISP_BONE_4: i32 = 84;
+const P_WISP_BONE_5: i32 = 85;
+const P_WISP_BONE_6: i32 = 86;
+const P_WISP_BONE_7: i32 = 87;
+const P_BRUTE_BONE_0: i32 = 88;
+const P_BRUTE_BONE_1: i32 = 89;
+const P_BRUTE_BONE_2: i32 = 90;
+const P_BRUTE_BONE_3: i32 = 91;
+const P_BRUTE_BONE_4: i32 = 92;
+const P_BRUTE_BONE_5: i32 = 93;
+const P_BRUTE_BONE_6: i32 = 94;
+const P_BRUTE_BONE_7: i32 = 95;
+const P_ELITE_BONE_0: i32 = 96;
+const P_ELITE_BONE_1: i32 = 97;
+const P_ELITE_BONE_2: i32 = 98;
+const P_ELITE_BONE_3: i32 = 99;
+const P_ELITE_BONE_4: i32 = 100;
+const P_ELITE_BONE_5: i32 = 101;
+const P_ELITE_BONE_6: i32 = 102;
+const P_ELITE_BONE_7: i32 = 103;
 
 // Parts drawn as flat ink or wash: no outline, margin or shadow.
 fn isFlat(part: i32) -> bool {
@@ -58,5 +98,5 @@ fn isTinted(part: i32) -> bool {
 
 // Traced images drawn in the part's colour: the drawing's white takes the colour, its ink and the paper margin stay as they are.
 fn isDyed(part: i32) -> bool {
-  return part == P_PLAYER_BODY || part == P_SCYTHE || part == P_BLOT;
+  return part == P_PLAYER_BODY || part == P_SCYTHE || part == P_BLOT || part == P_PLAYER_BONE_0 || part == P_PLAYER_BONE_1 || part == P_PLAYER_BONE_2 || part == P_PLAYER_BONE_3 || part == P_PLAYER_BONE_4 || part == P_PLAYER_BONE_5 || part == P_PLAYER_BONE_6 || part == P_PLAYER_BONE_7 || part == P_BLOT_BONE_0 || part == P_BLOT_BONE_1 || part == P_BLOT_BONE_2 || part == P_BLOT_BONE_3 || part == P_BLOT_BONE_4 || part == P_BLOT_BONE_5 || part == P_BLOT_BONE_6 || part == P_BLOT_BONE_7;
 }

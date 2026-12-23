@@ -10,6 +10,7 @@
 //! - events: `jr_event_count()` x 4 floats `[type, x, y, value]` for sound
 
 pub mod anim;
+pub mod bones;
 pub mod boss;
 pub mod bot;
 pub mod cards;
@@ -59,8 +60,12 @@ pub extern "C" fn jr_reset(seed: u32) {
     );
     let comic = g().comic_tune;
     let cull = g().cull;
+    let skeletons = core::mem::replace(&mut g().skeletons, core::array::from_fn(|_| None));
+    let preview = g().rig_preview;
     *g() = Game::new(seed);
     g().cull = cull;
+    g().skeletons = skeletons;
+    g().rig_preview = preview;
     g().set_view(w, h);
     g().boil = boil;
     g().draw_scale = scale;
@@ -169,6 +174,167 @@ pub extern "C" fn jr_set_comic(field: u32, value: f32) {
             *v = value;
         }
     }
+}
+
+/// Start a rig's jointed puppet (`bones.rs`), replacing any it had: its bones stand in for the rig's part `host`,
+/// it moves at `fps` poses a second (0: smoothly), and keeps `flat` (0..1) of the rig's own whole-puppet poses.
+/// Follow with `jr_rig_bone` for each bone, parents first, then `jr_rig_clip` and `jr_rig_key`. Drawing only.
+#[no_mangle]
+pub extern "C" fn jr_rig_begin(rig: u32, host: u32, fps: f32, flat: f32) {
+    if let Some(s) = g().skeletons.get_mut(rig as usize) {
+        *s = Some(bones::Skeleton {
+            host: host as f32,
+            fps: if fps.is_finite() { fps.max(0.0) } else { 0.0 },
+            flat: if flat.is_finite() { flat } else { 0.0 },
+            ..Default::default()
+        });
+    }
+}
+
+/// Take a rig's jointed puppet away, so its own parts are drawn again.
+#[no_mangle]
+pub extern "C" fn jr_rig_clear(rig: u32) {
+    if let Some(s) = g().skeletons.get_mut(rig as usize) {
+        *s = None;
+    }
+}
+
+/// Add a bone to the puppet `jr_rig_begin` started: its parent's index (-1 for none), the part id of its image,
+/// its rest centre, half size and pivot in world units at drawn size 1 from the centre of the host part (for the
+/// puppet facing right), its place in the stack (lower is further back), and whether it shows the paper's edge
+/// (0 for a piece joined to the ones under it). Returns its index, or -1.
+#[no_mangle]
+pub extern "C" fn jr_rig_bone(
+    rig: u32,
+    parent: i32,
+    part: u32,
+    cx: f32,
+    cy: f32,
+    hw: f32,
+    hh: f32,
+    px: f32,
+    py: f32,
+    order: f32,
+    edge: u32,
+) -> i32 {
+    let Some(Some(s)) = g().skeletons.get_mut(rig as usize) else {
+        return -1;
+    };
+    let ok = [cx, cy, hw, hh, px, py, order]
+        .iter()
+        .all(|v| v.is_finite());
+    if s.bones.len() >= bones::MAX_BONES || !ok || part as f32 >= defs::PART_SLOTS {
+        return -1;
+    }
+    s.bones.push(bones::Bone {
+        // A parent must come first; anything else pins the bone to nothing.
+        parent: if parent >= 0 && (parent as usize) < s.bones.len() {
+            parent
+        } else {
+            -1
+        },
+        part: part as f32,
+        cx,
+        cy,
+        hw,
+        hh,
+        px,
+        py,
+        order,
+        edge: edge != 0,
+    });
+    s.bones.len() as i32 - 1
+}
+
+/// Set a clip's length in seconds and whether it loops (`bones::C_*`), and drop its keys.
+#[no_mangle]
+pub extern "C" fn jr_rig_clip(rig: u32, clip: u32, len: f32, looped: u32) {
+    let Some(Some(s)) = g().skeletons.get_mut(rig as usize) else {
+        return;
+    };
+    if let Some(c) = s.clips.get_mut(clip as usize) {
+        *c = bones::Clip {
+            len: if len.is_finite() { len.max(0.0) } else { 0.0 },
+            looped: looped != 0,
+            ..Default::default()
+        };
+    }
+}
+
+/// Add a key to a bone in a clip, in time order: the time in seconds, the turn about the pivot in radians
+/// (positive is clockwise on screen), the shift in world units at drawn size 1, the scale, and how it eases into
+/// the next key (`bones::EASE_*`).
+#[no_mangle]
+pub extern "C" fn jr_rig_key(
+    rig: u32,
+    clip: u32,
+    bone: u32,
+    t: f32,
+    rot: f32,
+    x: f32,
+    y: f32,
+    sx: f32,
+    sy: f32,
+    ease: u32,
+) {
+    let Some(Some(s)) = g().skeletons.get_mut(rig as usize) else {
+        return;
+    };
+    if ![t, rot, x, y, sx, sy].iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let Some(track) = s
+        .clips
+        .get_mut(clip as usize)
+        .and_then(|c| c.tracks.get_mut(bone as usize))
+    else {
+        return;
+    };
+    let key = bones::Key {
+        t,
+        rot,
+        x,
+        y,
+        sx,
+        sy,
+        ease: ease.min(255) as u8,
+    };
+    // Keep the keys in time order whatever order they arrive in.
+    let at = track.iter().position(|k| k.t > t).unwrap_or(track.len());
+    track.insert(at, key);
+}
+
+/// The rig editor's preview: every puppet of the rig holds `clip` at `t` seconds; a negative clip lets it follow
+/// the game again. Drawing only.
+#[no_mangle]
+pub extern "C" fn jr_rig_preview(rig: u32, clip: i32, t: f32) {
+    if let Some(p) = g().rig_preview.get_mut(rig as usize) {
+        *p = if clip >= 0 && t.is_finite() {
+            Some((clip as usize, t))
+        } else {
+            None
+        };
+    }
+}
+
+/// Pose a rig's jointed puppet in `clip` at `t` seconds, for the rig editor to draw from. Returns its number of
+/// bones; `jr_rig_pose_ptr` then holds six floats for each (`bones::Affine`: a, b, c, d, tx, ty), the map from the
+/// bone's rest place to its posed place.
+#[no_mangle]
+pub extern "C" fn jr_rig_pose(rig: u32, clip: u32, t: f32) -> u32 {
+    let game = g();
+    let Some(Some(s)) = game.skeletons.get(rig as usize) else {
+        return 0;
+    };
+    let out = s.pose(clip as usize, if t.is_finite() { t } else { 0.0 });
+    let n = s.bones.len() as u32;
+    game.pose_out = out;
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn jr_rig_pose_ptr() -> *const f32 {
+    g().pose_out.as_ptr() as *const f32
 }
 
 /// The pose gallery: show every rig in every pose instead of the run (which is frozen while it shows), how far

@@ -22,6 +22,7 @@ import { addGallery } from "./gallery.js";
 import { addSoundGallery } from "./sounds.js";
 import { addFxGallery, applyComic } from "./fxgallery.js";
 import { addBoilGallery, sendBoil, tunedBoil } from "./boilgallery.js";
+import { addRigEditor, tunedRigs } from "./rigeditor.js";
 import { SCENE_ZOOM } from "./stage.js";
 
 /** Each monster's waddle: how far it tilts each way (degrees) and how often it changes pose (per second).
@@ -245,6 +246,7 @@ function addDebugPanel(renderer, core) {
     <button type="button" id="dbgSounds" title="Open the sound gallery; tuned sounds play in ?debug" style="${btn}">Sounds</button>
     <button type="button" id="dbgFx" title="Open the comic effects gallery; tuned effects play in ?debug" style="${btn}">Effects</button>
     <button type="button" id="dbgBoil" title="Open the line boil gallery; each character's tuned boil plays in ?debug" style="${btn}">Boil</button>
+    <button type="button" id="dbgRig" title="Open the rig editor; the rig picked for each character plays in ?debug" style="${btn}">Rigs</button>
     <button type="button" id="dbgCopy" title="Copy the current values as JSON" style="${btn}">Copy values</button>
     <button type="button" id="dbgResetAll" title="Back to the defaults, and forget the values saved in this browser" style="${btn}">Reset all</button>
     <button type="button" id="dbgFold" style="${btn}">Hide</button></span></div>
@@ -330,6 +332,9 @@ function addDebugPanel(renderer, core) {
 	panel.querySelector("#dbgBoil").onclick = () => {
 		location.search = "?boil";
 	};
+	panel.querySelector("#dbgRig").onclick = () => {
+		location.search = "?rig";
+	};
 	panel.querySelector("#dbgSounds").onclick = () => {
 		location.search = "?sounds";
 	};
@@ -407,14 +412,27 @@ async function boot() {
 			audio.setVoice(name, voice);
 		// Comic effects tuned in ?fx too, and the line boil tuned in ?boil.
 		applyComic(core, renderer, loadDebugValues().comic);
-		if (loadDebugValues().boil) {
-			await renderer.rebake({ ...BAKE }, tunedBoil(loadDebugValues().boil));
+		// And the rigs picked and edited in ?rig.
+		const rigs = await tunedRigs(loadDebugValues().rigs);
+		if (loadDebugValues().boil || Object.keys(rigs).length) {
+			await renderer.rebake(
+				{ ...BAKE },
+				tunedBoil(loadDebugValues().boil),
+				rigs,
+			);
 			sendBoil(core, renderer);
 		}
 	}
 	// ?boil shows the traced characters standing, with a close-up and sliders for each character's line boil.
 	const boil = params.has("boil")
 		? await addBoilGallery(
+				{ load: loadDebugValues, save: saveDebugValues },
+				{ core, canvas, renderer },
+			)
+		: null;
+	// ?rig is the rig editor: each character's jointed puppet, its presets, pieces and clips.
+	const rig = params.has("rig")
+		? await addRigEditor(
 				{ load: loadDebugValues, save: saveDebugValues },
 				{ core, canvas, renderer },
 			)
@@ -684,7 +702,7 @@ async function boot() {
 	// nothing of it is loaded and nothing changes. The galleries keep the flat view. Until the module has loaded
 	// the flat renderer draws.
 	let scenes = null;
-	if (params.has("scene") && !gallery && !fx && !sounds && !boil)
+	if (params.has("scene") && !gallery && !fx && !sounds && !boil && !rig)
 		import("./scenes/index.js")
 			.then(({ createScenes, sceneNumber }) => {
 				scenes = createScenes({
@@ -722,7 +740,13 @@ async function boot() {
 
 		// The sound gallery's scene is a close-up of a few characters.
 		const view = renderer.resize(
-			boil ? boil.zoom() : sounds || fx ? SCENE_ZOOM : readState()[STATE.ZOOM],
+			boil
+				? boil.zoom()
+				: rig
+					? rig.zoom()
+					: sounds || fx
+						? SCENE_ZOOM
+						: readState()[STATE.ZOOM],
 		);
 		lastView = view;
 		core.jr_set_view(view.w, view.h);
@@ -732,10 +756,13 @@ async function boot() {
 		// While the pose gallery shows, the pad drives it, not the hidden menus behind it. The sound gallery takes
 		// the keyboard only, so the pad does nothing there.
 		const inGallery =
-			(gallery?.(dt, pad) ?? false) || !!sounds || !!fx || !!boil;
+			(gallery?.(dt, pad) ?? false) || !!sounds || !!fx || !!boil || !!rig;
 		// The sound and effects galleries' scenes drive the core themselves.
 		const staged =
-			(sounds?.(dt) ?? false) || (fx?.(dt) ?? false) || (boil?.(dt) ?? false);
+			(sounds?.(dt) ?? false) ||
+			(fx?.(dt) ?? false) ||
+			(boil?.(dt) ?? false) ||
+			(rig?.(dt) ?? false);
 		if (pad.pause && !inGallery) onKey({ pause: true });
 		if (pad.back && !inGallery) back();
 		if (ui.screen && !inGallery) {
@@ -824,13 +851,15 @@ async function boot() {
 		}
 
 		scenes?.advance(s, step);
+		// The rig editor looks at the character it shows, which stands beside the player.
+		const look = rig?.look() ?? [s[STATE.CAM_X], s[STATE.CAM_Y]];
 		if (!scenes?.draw(s))
 			renderer.draw(
 				core.memory.buffer,
 				core.jr_instances_ptr(),
 				core.jr_instance_count(),
-				s[STATE.CAM_X],
-				s[STATE.CAM_Y],
+				look[0],
+				look[1],
 			);
 		requestAnimationFrame(frame);
 	}

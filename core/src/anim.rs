@@ -41,6 +41,9 @@ pub const A_DOWN: f32 = 7.0;
 pub const A_GRABBED: f32 = 8.0;
 /// Interrupted: an enemy staggered or frozen.
 pub const A_STUNNED: f32 = 9.0;
+/// A killed enemy's last second, `k` through it. Only the drawing of a corpse uses it: a corpse has left the
+/// fight, so it has no record in the buffer.
+pub const A_DYING: f32 = 10.0;
 
 /// The last hit a character took.
 #[derive(Clone, Copy, Debug, PartialEq)]

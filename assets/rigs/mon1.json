@@ -1,0 +1,1546 @@
+{
+	"character": "mon1",
+	"part": "body",
+	"presets": [
+		{
+			"id": "doll",
+			"name": "Paper doll",
+			"about": "Many pieces pinned together, each with its own paper margin. They swing from their pins like a jumping jack, and drop apart when it dies.",
+			"fps": 0,
+			"flat": 0,
+			"seams": "cut",
+			"bones": [
+				{
+					"id": "body",
+					"parent": null,
+					"pivot": [
+						245,
+						396
+					],
+					"z": 0,
+					"rest": true
+				},
+				{
+					"id": "horn",
+					"parent": "body",
+					"pivot": [
+						180,
+						98
+					],
+					"z": 1,
+					"cut": [
+						[
+							[
+								128,
+								24
+							],
+							[
+								230,
+								78
+							],
+							[
+								207,
+								93
+							],
+							[
+								182,
+								93
+							],
+							[
+								163,
+								99
+							],
+							[
+								153,
+								110
+							],
+							[
+								134,
+								102
+							]
+						]
+					],
+					"tab": 30
+				},
+				{
+					"id": "tail",
+					"parent": "body",
+					"pivot": [
+						336,
+						350
+					],
+					"z": 1,
+					"cut": [
+						[
+							[
+								348,
+								298
+							],
+							[
+								442,
+								300
+							],
+							[
+								438,
+								346
+							],
+							[
+								402,
+								380
+							],
+							[
+								362,
+								404
+							],
+							[
+								330,
+								412
+							],
+							[
+								326,
+								372
+							],
+							[
+								336,
+								345
+							],
+							[
+								344,
+								322
+							]
+						]
+					],
+					"tab": 34
+				},
+				{
+					"id": "face",
+					"parent": "body",
+					"pivot": [
+						190,
+						205
+					],
+					"z": 2,
+					"cut": [
+						[
+							[
+								125,
+								138
+							],
+							[
+								272,
+								132
+							],
+							[
+								282,
+								214
+							],
+							[
+								276,
+								242
+							],
+							[
+								226,
+								272
+							],
+							[
+								150,
+								268
+							],
+							[
+								112,
+								238
+							],
+							[
+								112,
+								206
+							],
+							[
+								124,
+								180
+							]
+						]
+					]
+				}
+			],
+			"clips": {
+				"idle": {
+					"len": 2.4,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 1.2,
+								"ease": "smooth"
+							},
+							{
+								"t": 1.2,
+								"rot": -1.2,
+								"ease": "smooth"
+							}
+						],
+						"horn": [
+							{
+								"t": 0.72,
+								"rot": 4.2,
+								"ease": "smooth"
+							},
+							{
+								"t": 1.92,
+								"rot": -4.2,
+								"ease": "smooth"
+							}
+						],
+						"tail": [
+							{
+								"t": 1.08,
+								"rot": 4.9,
+								"ease": "smooth"
+							},
+							{
+								"t": 2.28,
+								"rot": -4.9,
+								"ease": "smooth"
+							}
+						],
+						"face": [
+							{
+								"t": 0.24,
+								"y": 1.5,
+								"ease": "smooth"
+							},
+							{
+								"t": 1.44,
+								"y": -1.5,
+								"ease": "smooth"
+							}
+						]
+					}
+				},
+				"walk": {
+					"len": 0.8,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 5,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.4,
+								"rot": -5,
+								"ease": "smooth"
+							}
+						],
+						"horn": [
+							{
+								"t": 0.16,
+								"rot": 12,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.56,
+								"rot": -12,
+								"ease": "smooth"
+							}
+						],
+						"tail": [
+							{
+								"t": 0.28,
+								"rot": 14,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.68,
+								"rot": -14,
+								"ease": "smooth"
+							}
+						],
+						"face": [
+							{
+								"t": 0.08,
+								"x": -2,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.48,
+								"x": 2,
+								"ease": "smooth"
+							}
+						]
+					}
+				},
+				"windup": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 0.7,
+								"rot": 9,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"rot": 11
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 1,
+								"rot": 14.4
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 1,
+								"rot": 16.8
+							}
+						]
+					}
+				},
+				"strike": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 11,
+								"ease": "out"
+							},
+							{
+								"t": 0.35,
+								"rot": -14,
+								"x": -8,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"rot": -12,
+								"x": -8
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": 14.4,
+								"ease": "out"
+							},
+							{
+								"t": 0.55,
+								"rot": -19.2,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"rot": -12
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": 16.8,
+								"ease": "out"
+							},
+							{
+								"t": 0.55,
+								"rot": -22.4,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"rot": -14
+							}
+						]
+					}
+				},
+				"recover": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": -12,
+								"x": -8,
+								"ease": "smooth"
+							},
+							{
+								"t": 1
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -12,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.6,
+								"rot": 6,
+								"ease": "smooth"
+							},
+							{
+								"t": 1
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -14,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.6,
+								"rot": 7,
+								"ease": "smooth"
+							},
+							{
+								"t": 1
+							}
+						]
+					}
+				},
+				"hurt": {
+					"len": 0.45,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 14,
+								"x": 5,
+								"ease": "out"
+							},
+							{
+								"t": 0.25,
+								"rot": -4,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.45
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -24,
+								"ease": "out"
+							},
+							{
+								"t": 0.2,
+								"rot": 12,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.45
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -28,
+								"ease": "out"
+							},
+							{
+								"t": 0.2,
+								"rot": 14,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.45
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": 5,
+								"y": -3,
+								"ease": "out"
+							},
+							{
+								"t": 0.45
+							}
+						]
+					}
+				},
+				"die": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"ease": "in"
+							},
+							{
+								"t": 1,
+								"rot": 8,
+								"y": 6
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"ease": "in"
+							},
+							{
+								"t": 0.7,
+								"rot": -70,
+								"x": -28,
+								"y": 84,
+								"ease": "out"
+							},
+							{
+								"t": 1,
+								"rot": -100,
+								"x": -40,
+								"y": 120
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"ease": "in"
+							},
+							{
+								"t": 0.7,
+								"rot": 49,
+								"x": 35,
+								"y": 28,
+								"ease": "out"
+							},
+							{
+								"t": 1,
+								"rot": 70,
+								"x": 50,
+								"y": 40
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"ease": "in"
+							},
+							{
+								"t": 1,
+								"y": 40,
+								"rot": 30
+							}
+						]
+					}
+				}
+			}
+		},
+		{
+			"id": "bounce",
+			"name": "Bouncy",
+			"about": "Few pieces, joined into one sheet that squashes and stretches like rubber: it hops to walk, presses down to wind up and goes flat when it dies.",
+			"fps": 0,
+			"flat": 0.35,
+			"seams": "joined",
+			"bones": [
+				{
+					"id": "body",
+					"parent": null,
+					"pivot": [
+						245,
+						396
+					],
+					"z": 0,
+					"rest": true
+				},
+				{
+					"id": "face",
+					"parent": "body",
+					"pivot": [
+						190,
+						205
+					],
+					"z": 1,
+					"cut": [
+						[
+							[
+								125,
+								138
+							],
+							[
+								272,
+								132
+							],
+							[
+								282,
+								214
+							],
+							[
+								276,
+								242
+							],
+							[
+								226,
+								272
+							],
+							[
+								150,
+								268
+							],
+							[
+								112,
+								238
+							],
+							[
+								112,
+								206
+							],
+							[
+								124,
+								180
+							]
+						]
+					]
+				}
+			],
+			"clips": {
+				"idle": {
+					"len": 1.8,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"sx": 1.03,
+								"sy": 0.96,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.9,
+								"sx": 0.97,
+								"sy": 1.05,
+								"ease": "smooth"
+							}
+						],
+						"face": [
+							{
+								"t": 0.1,
+								"y": 3,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"y": -2,
+								"ease": "smooth"
+							}
+						]
+					}
+				},
+				"walk": {
+					"len": 0.8,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"sx": 1.16,
+								"sy": 0.82,
+								"ease": "out"
+							},
+							{
+								"t": 0.2,
+								"sx": 0.9,
+								"sy": 1.14,
+								"y": -12,
+								"ease": "in"
+							},
+							{
+								"t": 0.4,
+								"sx": 1.16,
+								"sy": 0.82,
+								"ease": "out"
+							},
+							{
+								"t": 0.6,
+								"sx": 0.9,
+								"sy": 1.14,
+								"y": -12,
+								"ease": "in"
+							}
+						],
+						"face": [
+							{
+								"t": 0.05,
+								"y": 5,
+								"ease": "out"
+							},
+							{
+								"t": 0.25,
+								"y": -4,
+								"ease": "in"
+							},
+							{
+								"t": 0.45,
+								"y": 5,
+								"ease": "out"
+							},
+							{
+								"t": 0.65,
+								"y": -4,
+								"ease": "in"
+							}
+						]
+					}
+				},
+				"windup": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 0.6,
+								"sx": 1.22,
+								"sy": 0.74,
+								"x": 4,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"sx": 1.26,
+								"sy": 0.7,
+								"x": 6
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 1,
+								"y": 6,
+								"x": 3
+							}
+						]
+					}
+				},
+				"strike": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"sx": 1.26,
+								"sy": 0.7,
+								"x": 6,
+								"ease": "back"
+							},
+							{
+								"t": 0.4,
+								"sx": 0.8,
+								"sy": 1.28,
+								"x": -14,
+								"rot": -8,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"sx": 0.88,
+								"sy": 1.16,
+								"x": -12,
+								"rot": -6
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"y": 6,
+								"x": 3,
+								"ease": "back"
+							},
+							{
+								"t": 0.4,
+								"x": -6,
+								"y": -3
+							},
+							{
+								"t": 1,
+								"x": -4
+							}
+						]
+					}
+				},
+				"recover": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"sx": 0.88,
+								"sy": 1.16,
+								"x": -12,
+								"rot": -6,
+								"ease": "back"
+							},
+							{
+								"t": 0.5,
+								"sx": 1.08,
+								"sy": 0.93,
+								"ease": "smooth"
+							},
+							{
+								"t": 1
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": -4,
+								"ease": "smooth"
+							},
+							{
+								"t": 1
+							}
+						]
+					}
+				},
+				"hurt": {
+					"len": 0.5,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"sx": 1.32,
+								"sy": 0.7,
+								"x": 6,
+								"ease": "back"
+							},
+							{
+								"t": 0.18,
+								"sx": 0.88,
+								"sy": 1.14,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.34,
+								"sx": 1.06,
+								"sy": 0.95,
+								"ease": "smooth"
+							},
+							{
+								"t": 0.5
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"y": 8,
+								"x": 4,
+								"ease": "back"
+							},
+							{
+								"t": 0.5
+							}
+						]
+					}
+				},
+				"die": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"ease": "out"
+							},
+							{
+								"t": 0.2,
+								"sx": 0.82,
+								"sy": 1.22,
+								"ease": "in"
+							},
+							{
+								"t": 0.7,
+								"sx": 1.5,
+								"sy": 0.3,
+								"ease": "smooth"
+							},
+							{
+								"t": 1,
+								"sx": 1.7,
+								"sy": 0.12
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"ease": "in"
+							},
+							{
+								"t": 1,
+								"y": 10,
+								"sy": 0.7
+							}
+						]
+					}
+				}
+			}
+		},
+		{
+			"id": "snap",
+			"name": "Stop motion",
+			"about": "Held poses at 8 a second, like cut-outs moved by hand under a camera: hard tilts, no in-betweens.",
+			"fps": 8,
+			"flat": 0,
+			"seams": "joined",
+			"bones": [
+				{
+					"id": "body",
+					"parent": null,
+					"pivot": [
+						245,
+						396
+					],
+					"z": 0,
+					"rest": true
+				},
+				{
+					"id": "horn",
+					"parent": "body",
+					"pivot": [
+						180,
+						98
+					],
+					"z": 1,
+					"cut": [
+						[
+							[
+								128,
+								24
+							],
+							[
+								230,
+								78
+							],
+							[
+								207,
+								93
+							],
+							[
+								182,
+								93
+							],
+							[
+								163,
+								99
+							],
+							[
+								153,
+								110
+							],
+							[
+								134,
+								102
+							]
+						]
+					],
+					"tab": 30
+				},
+				{
+					"id": "tail",
+					"parent": "body",
+					"pivot": [
+						336,
+						350
+					],
+					"z": 1,
+					"cut": [
+						[
+							[
+								348,
+								298
+							],
+							[
+								442,
+								300
+							],
+							[
+								438,
+								346
+							],
+							[
+								402,
+								380
+							],
+							[
+								362,
+								404
+							],
+							[
+								330,
+								412
+							],
+							[
+								326,
+								372
+							],
+							[
+								336,
+								345
+							],
+							[
+								344,
+								322
+							]
+						]
+					],
+					"tab": 34
+				},
+				{
+					"id": "face",
+					"parent": "body",
+					"pivot": [
+						190,
+						205
+					],
+					"z": 2,
+					"cut": [
+						[
+							[
+								125,
+								138
+							],
+							[
+								272,
+								132
+							],
+							[
+								282,
+								214
+							],
+							[
+								276,
+								242
+							],
+							[
+								226,
+								272
+							],
+							[
+								150,
+								268
+							],
+							[
+								112,
+								238
+							],
+							[
+								112,
+								206
+							],
+							[
+								124,
+								180
+							]
+						]
+					]
+				}
+			],
+			"clips": {
+				"idle": {
+					"len": 2,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"ease": "hold"
+							},
+							{
+								"t": 1,
+								"rot": 2,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": 3.6,
+								"ease": "hold"
+							},
+							{
+								"t": 0.5,
+								"rot": -3.6,
+								"ease": "hold"
+							},
+							{
+								"t": 1.25,
+								"rot": 6,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": 4.2,
+								"ease": "hold"
+							},
+							{
+								"t": 0.75,
+								"rot": -4.2,
+								"ease": "hold"
+							},
+							{
+								"t": 1.5,
+								"rot": 7,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"ease": "hold"
+							},
+							{
+								"t": 1,
+								"x": -3,
+								"y": 2,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"walk": {
+					"len": 0.8,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": -8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.2,
+								"y": -7,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": 8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"y": -7,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": 14.4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.2,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": -14.4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": 16.8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.2,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": -16.8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": -3,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"x": 3,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"windup": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 6,
+								"ease": "hold"
+							},
+							{
+								"t": 0.25,
+								"rot": 14,
+								"x": 6,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"rot": 16,
+								"x": 8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.8,
+								"rot": 14,
+								"x": 6,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"ease": "hold"
+							},
+							{
+								"t": 0.25,
+								"rot": 21.6,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"ease": "hold"
+							},
+							{
+								"t": 0.25,
+								"rot": 25.2,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"ease": "hold"
+							},
+							{
+								"t": 0.25,
+								"x": 5,
+								"y": -3,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"strike": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": -22,
+								"x": -18,
+								"sx": 1.15,
+								"sy": 0.92,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": -16,
+								"x": -12,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -26.4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": -16.8,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -30.8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": -19.6,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": -8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"x": -5,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"recover": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": -10,
+								"x": -8,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": 4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.75,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -12,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": 9.6,
+								"ease": "hold"
+							},
+							{
+								"t": 0.75,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -14,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"rot": 11.2,
+								"ease": "hold"
+							},
+							{
+								"t": 0.75,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": -3,
+								"ease": "hold"
+							},
+							{
+								"t": 0.4,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"hurt": {
+					"len": 0.4,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 20,
+								"x": 9,
+								"y": -4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.15,
+								"rot": 9,
+								"x": 4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -30,
+								"ease": "hold"
+							},
+							{
+								"t": 0.15,
+								"rot": 12,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -35,
+								"ease": "hold"
+							},
+							{
+								"t": 0.15,
+								"rot": 14,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"x": 7,
+								"y": -4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.15,
+								"x": 3,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"ease": "hold"
+							}
+						]
+					}
+				},
+				"die": {
+					"len": 1,
+					"keys": {
+						"body": [
+							{
+								"t": 0,
+								"rot": 18,
+								"y": -6,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"rot": 30,
+								"y": 4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"rot": 55,
+								"y": 14,
+								"sy": 0.85,
+								"ease": "hold"
+							},
+							{
+								"t": 0.85,
+								"rot": 80,
+								"y": 20,
+								"sy": 0.7,
+								"ease": "hold"
+							}
+						],
+						"horn": [
+							{
+								"t": 0,
+								"rot": -30,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"rot": 24,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"rot": -50,
+								"ease": "hold"
+							},
+							{
+								"t": 0.85,
+								"rot": -70,
+								"ease": "hold"
+							}
+						],
+						"tail": [
+							{
+								"t": 0,
+								"rot": -35,
+								"ease": "hold"
+							},
+							{
+								"t": 0.3,
+								"rot": 28,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"rot": 35,
+								"ease": "hold"
+							},
+							{
+								"t": 0.85,
+								"rot": 49,
+								"ease": "hold"
+							}
+						],
+						"face": [
+							{
+								"t": 0,
+								"y": -4,
+								"ease": "hold"
+							},
+							{
+								"t": 0.6,
+								"y": 6,
+								"ease": "hold"
+							}
+						]
+					}
+				}
+			}
+		}
+	]
+}

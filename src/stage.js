@@ -125,6 +125,97 @@ export const SCENES = {
 			},
 		]),
 	),
+	// Scenes for the rig editor in ?rig: each character moving, attacking, hit and killed.
+	rig_stand: {
+		label: "The player alone",
+		sounds: [],
+		length: 12,
+		setup() {},
+		input: [],
+	},
+	rig_moves: {
+		label: "The player walks, rolls and swings",
+		sounds: [],
+		length: 4.4,
+		setup(core) {
+			core.jr_set_loadout(skill("scythe"), skill("talisman"), skill("pulse"));
+		},
+		input: [
+			walk(0.3, 1.2, 1),
+			{ from: 1.3, to: 1.4, mx: 1, my: 0, buttons: BUTTON.ROLL },
+			walk(2.1, 3, -1),
+			press(3.3, BUTTON.SKILL1, -80, 0),
+		],
+	},
+	...Object.fromEntries(
+		["blot", "wisp", "brute", "elite"].flatMap((name) => [
+			[
+				`rig_${name}_stand`,
+				{
+					label: `A ${name} standing`,
+					sounds: [],
+					length: 12,
+					setup(core) {
+						// A wisp keeps its distance, so it starts where it would back off to.
+						core.jr_stage_enemy(
+							kind(name),
+							name === "wisp" ? 210 : 110,
+							0,
+							0,
+							1,
+						);
+					},
+					input: [],
+				},
+			],
+			[
+				`rig_${name}_attack`,
+				{
+					label: `A ${name} goes for the player`,
+					sounds: [],
+					length: 3.4,
+					setup(core) {
+						core.jr_stage_enemy(kind(name), 110, 0, 0, 0);
+					},
+					input: [],
+				},
+			],
+			[
+				`rig_${name}_hit`,
+				{
+					label: `The player hits a ${name}`,
+					sounds: [],
+					length: 1.6,
+					setup(core) {
+						core.jr_set_loadout(
+							skill("scythe"),
+							skill("talisman"),
+							skill("pulse"),
+						);
+						core.jr_stage_enemy(kind(name), 80, 0, 0, 1);
+					},
+					input: [press(0.35, BUTTON.SKILL1, 80, 0)],
+				},
+			],
+			[
+				`rig_${name}_kill`,
+				{
+					label: `The player kills a ${name}`,
+					sounds: [],
+					length: 2,
+					setup(core) {
+						core.jr_set_loadout(
+							skill("scythe"),
+							skill("talisman"),
+							skill("pulse"),
+						);
+						core.jr_stage_enemy(kind(name), 80, 0, 1, 1);
+					},
+					input: [press(0.35, BUTTON.SKILL1, 80, 0)],
+				},
+			],
+		]),
+	),
 	lunge: {
 		label: "A blot lunges at the player",
 		sounds: ["strike", "hurt"],

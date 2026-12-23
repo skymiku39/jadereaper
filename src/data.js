@@ -95,4 +95,6 @@ export const ANIM_PHASE = {
 	DOWN: 7,
 	GRABBED: 8,
 	STUNNED: 9,
+	// Drawing only: a corpse has no record, so this never shows in the buffer.
+	DYING: 10,
 };

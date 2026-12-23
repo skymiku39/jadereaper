@@ -13,7 +13,7 @@ const INSTANCE_VERTS = 192;
 const MAX_INSTANCES = 4096;
 const WORLD_HEIGHT = 460; // world units across the shorter screen side, before the core's zoom
 // The core sends part id + PART_SLOTS * pose (core/src/defs.rs), and the rect table has a row for each.
-const PART_SLOTS = 64;
+const PART_SLOTS = 128;
 const MAX_POSES = 8;
 
 /** Look settings sent to the shader each frame. The ?debug panel changes them at run time. */
@@ -34,9 +34,11 @@ export const LOOK = {
  * Pack the part images into one atlas canvas: optional images listed in assets/parts.json, and the hand-traced
  * characters mapped in assets/characters.json, baked in their characters' boil poses. Returns the rect table: row
  * id + PART_SLOTS * pose holds that pose's image, and a part with one image has it in every pose's row. `boil`
- * lists each traced part's id, poses per second and pose count, for the core (jr_set_part_boil).
+ * lists each traced part's id, poses per second and pose count, for the core (jr_set_part_boil), and `rigs` the
+ * jointed rigs the bake cut into pieces (`list`) and the rigs left as one sheet (`clear`), for `sendRigs`.
+ * `rigChoice` picks each jointed rig's preset (see `bakeCharacters`).
  */
-async function loadPartImages(bake, boilSettings) {
+async function loadPartImages(bake, boilSettings, rigChoice) {
 	const rects = new Float32Array(PART_SLOTS * MAX_POSES * 4);
 	const setRect = (id, pose, rect) =>
 		rects.set(rect, (id + PART_SLOTS * pose) * 4);
@@ -60,13 +62,21 @@ async function loadPartImages(bake, boilSettings) {
 				}
 			}),
 		),
-		bakeCharacters(PART_IDS, bake, boilSettings),
+		// The pieces of a jointed rig with joined seams have the paper margin drawn in, so the bake needs its width.
+		bakeCharacters(
+			PART_IDS,
+			{ ...bake, margin: LOOK.margin },
+			boilSettings,
+			undefined,
+			rigChoice,
+		),
 	]);
 	const boil = baked
 		.filter((b) => b.poses)
 		.map((b) => ({ id: b.id, fps: b.fps, poses: b.poses.length }));
+	const rigs = { list: baked.rigs ?? [], clear: baked.clear ?? [] };
 	if (!images.some(Boolean) && !baked.length)
-		return { rects, canvas: null, boil };
+		return { rects, canvas: null, boil, rigs };
 
 	// 2048 holds the default bake; sharper or more poses (from the debug panel) need 4096.
 	let area = 0;
@@ -83,7 +93,7 @@ async function loadPartImages(bake, boilSettings) {
 		y = GAP,
 		rowH = 0;
 	/** Place one image; returns its rect, or null when the atlas is full. */
-	const place = (bmp, shrink = 1) => {
+	const place = (bmp, shrink = 1, quiet = false) => {
 		// Shrink anything larger than a quarter of the atlas's side.
 		const scale = Math.min(shrink, SIZE / 4 / Math.max(bmp.width, bmp.height));
 		const w = Math.round(bmp.width * scale),
@@ -94,7 +104,7 @@ async function loadPartImages(bake, boilSettings) {
 			rowH = 0;
 		}
 		if (y + h + GAP > SIZE) {
-			console.warn("Part atlas is full, skipping an image");
+			if (!quiet) console.warn("Part atlas is full, skipping an image");
 			return null;
 		}
 		ctx.drawImage(bmp, x, y, w, h);
@@ -103,21 +113,44 @@ async function loadPartImages(bake, boilSettings) {
 		rowH = Math.max(rowH, h);
 		return rect;
 	};
-	for (const img of images) {
-		const rect = img && place(img.bmp);
-		if (rect) for (let k = 0; k < MAX_POSES; k++) setRect(img.id, k, rect);
+	// The baked images go in tallest first, which wastes little of each row: a jointed rig's pieces come in every
+	// size. If they still do not fit, they are all drawn a little smaller, and again, until they do.
+	const tallest = baked
+		.flatMap((b) => b.poses ?? [])
+		.sort((a, b) => b.height - a.height);
+	const where = new Map();
+	for (let shrink = fit; ; shrink *= 0.92) {
+		ctx.clearRect(0, 0, SIZE, SIZE);
+		x = y = GAP;
+		rowH = 0;
+		for (const img of images) {
+			const rect = img && place(img.bmp);
+			if (rect) for (let k = 0; k < MAX_POSES; k++) setRect(img.id, k, rect);
+		}
+		where.clear();
+		const quiet = shrink > 0.25;
+		if (
+			tallest.every((c) => {
+				const rect = place(c, shrink, quiet);
+				where.set(c, rect);
+				return rect || !quiet;
+			})
+		)
+			break;
 	}
 	// A hidden part points at the atlas's last pixel, which nothing draws on, so it samples as clear.
 	const clear = [(SIZE - 1) / SIZE, (SIZE - 1) / SIZE, 0.5 / SIZE, 0.5 / SIZE];
-	for (const { id, poses } of baked) {
-		const placed = poses ? poses.map((c) => place(c, fit)) : [clear];
+	for (const { id, poses, rimmed } of baked) {
+		const placed = poses ? poses.map((c) => where.get(c)) : [clear];
 		// Fill every pose row, so a core that has not caught up with a new pose count still finds an image.
 		for (let k = 0; k < MAX_POSES; k++) {
 			const rect = placed[k % placed.length];
-			if (rect) setRect(id, k, rect);
+			// A negative height tells the shader the image has its paper margin drawn in (rimmed in shader.wgsl).
+			if (rect)
+				setRect(id, k, rimmed ? [rect[0], rect[1], rect[2], -rect[3]] : rect);
 		}
 	}
-	return { rects, canvas, boil };
+	return { rects, canvas, boil, rigs };
 }
 
 export async function createRenderer(canvas) {
@@ -351,10 +384,13 @@ export async function createRenderer(canvas) {
 		device.queue.submit([encoder.finish()]);
 	}
 
+	/** Which preset each jointed rig plays, kept across re-bakes (see `bakeCharacters`). */
+	let rigChoice;
 	/** Re-bake the traced characters with new bake and boil settings (see BAKE and BOIL), for the debug panel and
-	 * the boil gallery. */
-	async function rebake(bake, boil = BOIL) {
-		const next = await loadPartImages(bake, boil);
+	 * the galleries. `rigs`, when given, changes which preset each jointed rig plays from then on. */
+	async function rebake(bake, boil = BOIL, rigs = rigChoice) {
+		rigChoice = rigs;
+		const next = await loadPartImages(bake, boil, rigChoice);
 		if (uploadAtlas(next.canvas)) bindGroup = makeBindGroup();
 		parts = next;
 		device.queue.writeBuffer(rectsBuf, 0, parts.rects);
@@ -390,6 +426,10 @@ export async function createRenderer(canvas) {
 		/** Each traced part's boil from the last bake: [{id, fps, poses}], to send to the core. */
 		get boil() {
 			return parts.boil;
+		},
+		/** The jointed rigs of the last bake: `{ list, clear }`, to send to the core (`sendRigs` in rigs.js). */
+		get rigs() {
+			return parts.rigs;
 		},
 	};
 }
