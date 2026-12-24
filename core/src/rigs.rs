@@ -8,8 +8,8 @@
 use crate::anim::*;
 use crate::bones::{Bone, BonePose, MAX_BONES};
 use crate::defs::{
-    orient, Sheet, EDGE_ONLY, NO_MARGIN, NO_SHADOW, NO_SHADOW_NO_EDGE, PAPER_ONLY, RANK, RANK_ZERO,
-    ROLL_TIME, SHADOW_MASK, SHADOW_ONLY, SHADOW_SOFT, SHEET_MASK, SHEET_PAD,
+    orient, Sheet, EDGE_ONLY, NO_MARGIN, NO_SHADOW, NO_SHADOW_NO_EDGE, PAPER_ONLY, PITCH, RANK,
+    RANK_ZERO, ROLL_TIME, SHADOW_MASK, SHADOW_ONLY, SHADOW_SOFT, SHEET_MASK, SHEET_PAD,
 };
 use crate::game::Game;
 
@@ -327,13 +327,141 @@ const MAX_RIG_PARTS: usize = 16 + MAX_BONES;
 /// less than the one layer of the part they stand in for.
 const BONE_LAYER: f32 = 1.0 / (MAX_BONES as f32 + 1.0);
 
+/// A turn in 3D as a matrix, rows first.
+type Turn3 = [[f32; 3]; 3];
+
+/// One turn after another: `b` first, then `a`.
+fn times(a: Turn3, b: Turn3) -> Turn3 {
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    m
+}
+
+/// A point turned.
+fn carry(m: Turn3, v: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
+}
+
+/// The turn by `angle` about one axis, as `orient` and the shader's `sheetPoint` make it: 0 the level axis (a lean,
+/// and the turn of the paper along a bend), 1 the upright one (a turn), 2 the one towards the camera (a rotation
+/// in the sheet's plane).
+fn about(axis: usize, angle: f32) -> Turn3 {
+    let (c, s) = (angle.cos(), angle.sin());
+    match axis {
+        0 => [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]],
+        1 => [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]],
+        _ => [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+    }
+}
+
+/// The lean, turn and rotation in its plane that hold a sheet as `m` does: the shader rotates a sheet in its
+/// plane, then turns it, then leans it. There are two ways to write it; this is the one whose turn shows the same
+/// side of the paper as `near` does. Edge-on, lean and rotation turn about the same line, and the lean is `lean`.
+fn angles(m: Turn3, near: f32, lean: f32) -> (f32, f32, f32) {
+    let st = m[0][2].clamp(-1.0, 1.0);
+    let side = 1f32.copysign(near.cos());
+    let ct = side * (1.0 - st * st).sqrt();
+    if ct.abs() < 1e-3 {
+        let sum = m[1][0].atan2(m[1][1]);
+        let rot = if st > 0.0 { sum - lean } else { sum + lean };
+        return (lean, st.atan2(ct), rot);
+    }
+    (
+        (-m[1][2] * side).atan2(m[2][2] * side),
+        st.atan2(ct),
+        (-m[0][1] * side).atan2(m[0][0] * side),
+    )
+}
+
 /// The part a jointed puppet's pieces stand in for, as it would be placed: its centre, half height and rotation.
+/// And the piece's own joint: where its pin is on the flat puppet, and the piece it is pinned to, by its place
+/// among the placed parts (none for a piece pinned to nothing).
 #[derive(Clone, Copy)]
 struct Host {
     x: f32,
     y: f32,
     hh: f32,
     rot: f32,
+    pin: (f32, f32),
+    parent: Option<usize>,
+}
+
+/// A sheet as the shader draws it (`sheetPoint` in `src/shader.wgsl`): an arc about its own middle.
+#[derive(Clone, Copy)]
+struct Lain {
+    /// Its middle on the flat puppet, and its rotation there.
+    x: f32,
+    y: f32,
+    rot: f32,
+    /// Its middle in 3D, from the puppet's ground point.
+    at: [f32; 3],
+    /// How it is held: its rotation in its plane, then its turn, then its lean.
+    held: Turn3,
+    /// Its bend, over `top`: half its height with the pad.
+    bend: f32,
+    top: f32,
+}
+
+impl Lain {
+    /// A point of the flat puppet, from the sheet's middle and along its sides.
+    fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        let (c, s) = (self.rot.cos(), self.rot.sin());
+        let (dx, dy) = (x - self.x, y - self.y);
+        (dx * c + dy * s, dy * c - dx * s)
+    }
+
+    /// Where the arc carries such a point, before the sheet is held, and how far it has turned the paper there.
+    fn arc(&self, x: f32, y: f32) -> ([f32; 3], f32) {
+        let th = self.bend * y / self.top;
+        if self.bend.abs() > 1e-4 {
+            let r = self.top / self.bend;
+            ([x, th.sin() * r, (1.0 - th.cos()) * r], th)
+        } else {
+            ([x, y, 0.0], th)
+        }
+    }
+
+    /// The sheet of a piece pinned to this one at `pin`, a point of the flat puppet: the piece's middle `(x, y)`
+    /// and rotation there, and half its height with the pad. At the pin the piece lies on this sheet, with its
+    /// paper running as this sheet's does, so the joint stays closed however the sheet is bent; the piece bends
+    /// only along its own height, so what it cannot follow shows at its free end.
+    fn pinned(&self, x: f32, y: f32, rot: f32, top: f32, pin: (f32, f32)) -> Lain {
+        let (on, th) = {
+            let (x, y) = self.local(pin.0, pin.1);
+            self.arc(x, y)
+        };
+        // It bends as this sheet does along its own height: all of the bend when it stands as this sheet does,
+        // none when it lies across it.
+        let apart = rot - self.rot;
+        let mut piece = Lain {
+            x,
+            y,
+            rot,
+            at: [0.0; 3],
+            held: self.held,
+            bend: self.bend * top / self.top * apart.cos() * apart.cos(),
+            top,
+        };
+        let (own, turned) = {
+            let (x, y) = piece.local(pin.0, pin.1);
+            piece.arc(x, y)
+        };
+        piece.held = times(
+            times(self.held, about(0, th)),
+            times(about(2, apart), about(0, -turned)),
+        );
+        let (a, b) = (carry(self.held, on), carry(piece.held, own));
+        piece.at = [
+            self.at[0] + a[0] - b[0],
+            self.at[1] + a[1] - b[1],
+            self.at[2] + a[2] - b[2],
+        ];
+        piece
+    }
 }
 
 /// One part placed for drawing, before it is sorted by depth.
@@ -349,6 +477,8 @@ struct Placed {
     /// Its bend, and its lean on top of the whole puppet's.
     lean: f32,
     bend: f32,
+    /// A piece's turn on top of the whole puppet's: on a bent sheet a piece off its middle faces another way.
+    turn: f32,
     /// Towards the camera from the ground point, without the layer: what the shader fades by.
     z: f32,
     x: f32,
@@ -458,6 +588,7 @@ impl Game {
             if let Some((.., at)) = jointed.filter(|j| j.0 == p.part) {
                 // The bones stand in for this part: each piece where its clip puts it, about the part's centre.
                 // They share one seed, so the whole drawing boils together and lines meet across the cuts.
+                let first = n;
                 for (b, m) in bones.iter().zip(&at) {
                     let Some(b) = b else { break };
                     if n >= MAX_RIG_PARTS {
@@ -465,24 +596,33 @@ impl Game {
                     }
                     let (bx, by) = m.apply(b.cx, b.cy);
                     let (rot, wx, wy) = m.quad();
-                    let (ox, oy) = (
-                        (p.x + bx) * f * s * pose.sx,
-                        (p.y + by) * s * pose.sy + pivot,
-                    );
+                    // A point given from the part's centre, on the flat puppet.
+                    let flat = |x: f32, y: f32| {
+                        let (ox, oy) =
+                            ((p.x + x) * f * s * pose.sx, (p.y + y) * s * pose.sy + pivot);
+                        (
+                            ox * c - oy * sn + pose.dx * f,
+                            ox * sn + oy * c - pivot + pose.dy,
+                        )
+                    };
+                    let (x, y) = flat(bx, by);
+                    let pin = m.apply(b.px, b.py);
                     // Where the part they stand in for would be.
-                    let (hx, hy) = (p.x * f * s * pose.sx, p.y * s * pose.sy + pivot);
+                    let host = flat(0.0, 0.0);
                     placed[n] = Placed {
                         depth: k as f32,
                         piece: b.order * BONE_LAYER,
                         host: Some(Host {
-                            x: hx * c - hy * sn + pose.dx * f,
-                            y: hx * sn + hy * c - pivot + pose.dy,
+                            x: host.0,
+                            y: host.1,
                             hh: p.hh * s * pose.sy,
                             rot: p.rot * f + tilt,
+                            pin: flat(pin.0, pin.1),
+                            parent: usize::try_from(b.parent).ok().map(|up| first + up),
                         }),
                         edgeless: !b.edge,
-                        x: ox * c - oy * sn + pose.dx * f,
-                        y: ox * sn + oy * c - pivot + pose.dy,
+                        x,
+                        y,
                         hw: b.hw * wx * s * pose.sx * f,
                         hh: b.hh * wy * s * pose.sy,
                         rot: (p.rot + rot) * f + tilt,
@@ -539,46 +679,58 @@ impl Game {
                 )
             }
         };
-        for q in placed[..n].iter_mut() {
+        // The sheets a jointed puppet's pieces lie in, by their place among the placed parts.
+        let mut lain = [None::<Lain>; MAX_RIG_PARTS];
+        for k in 0..n {
+            let q = &mut placed[k];
             let h = (-q.y).max(0.0);
             let (y0, z0) = bow(q.y);
             q.lean = kappa * h;
             // The shader bends a sheet by the angle from its middle to its quad's edge (half height plus its pad);
             // bowing back curves both edges away from the camera.
             q.bend = -kappa * (q.hh.abs() + SHEET_PAD);
-            // How far the pose's bend carries a piece off the flat sheet it was cut from.
-            let mut off = [0.0; 3];
+            let mut at = orient([q.x, y0, z0], sheet.turn, sheet.lean);
             match q.host {
                 None => q.bend += sheet.bend,
-                // A piece takes the pose's bend as the sheet it was cut from would: the share of the bend its own
-                // height spans, and the lean that sheet has at the piece's middle. (`sheetNormal` in the shader:
-                // above its middle, a sheet bent towards the camera leans forward.) So the light falls on the
-                // pieces as on one sheet.
-                Some(h) => {
-                    let top = h.hh.abs() + SHEET_PAD;
-                    let below = (q.y - h.y) * h.rot.cos() - (q.x - h.x) * h.rot.sin();
-                    q.bend += sheet.bend * (q.hh.abs() + SHEET_PAD) / top;
-                    // The turn carries a bend round with the sheet but not a lean, so from behind it goes the other
-                    // way.
-                    let side = 1f32.copysign(sheet.turn.cos());
-                    q.lean += side * sheet.bend * below / top;
-                    // That sheet bends about its own middle (`sheetPoint` in the shader), which carries each point
-                    // of it along its height and towards the camera; the piece goes with the point at its middle.
-                    // Left on the flat sheet, a piece far from the middle (a horn) comes away from the rest when
-                    // the puppet bends.
-                    if sheet.bend.abs() > 1e-4 {
-                        let th = sheet.bend * below / top;
-                        let along = th.sin() / sheet.bend * top - below;
-                        let out = (1.0 - th.cos()) / sheet.bend * top;
-                        off = [-along * h.rot.sin(), along * h.rot.cos(), out];
+                // A piece is a patch of the sheet it was cut from. That sheet is the part it stands in for, bowed
+                // and bent as that part would be drawn; a piece pinned to another lies on that piece, which is the
+                // sheet it has to meet. A sheet that stands flat leaves its pieces where the flat pose put them.
+                Some(host) => {
+                    let top = host.hh.abs() + SHEET_PAD;
+                    let bend = sheet.bend - kappa * top;
+                    if bend.abs() > 1e-4 || kappa.abs() > 1e-6 {
+                        let on = host.parent.and_then(|up| lain[up]).unwrap_or_else(|| {
+                            let (hy, hz) = bow(host.y);
+                            let lean = sheet.lean + kappa * (-host.y).max(0.0);
+                            let stood = times(about(0, sheet.lean), about(1, sheet.turn));
+                            Lain {
+                                x: host.x,
+                                y: host.y,
+                                rot: host.rot,
+                                at: carry(stood, [host.x, hy, hz]),
+                                held: times(
+                                    times(about(0, lean), about(1, sheet.turn)),
+                                    about(2, host.rot),
+                                ),
+                                bend,
+                                top,
+                            }
+                        });
+                        let piece = on.pinned(q.x, q.y, q.rot, q.hh.abs() + SHEET_PAD, host.pin);
+                        // The paper turns about the sheet's own level line, which is the screen's only while the
+                        // sheet faces the camera upright, so the piece gets the turn, lean and rotation that
+                        // together hold it as the sheet is held there.
+                        let (l, t, r) = angles(piece.held, sheet.turn, sheet.lean);
+                        q.lean = l - sheet.lean;
+                        q.turn = t - sheet.turn;
+                        q.rot = r;
+                        q.bend = piece.bend;
+                        at = (piece.at[0], piece.at[1] + piece.at[2] * PITCH, piece.at[2]);
+                        lain[k] = Some(piece);
                     }
                 }
             }
-            let (x, y, z) = orient(
-                [q.x + off[0], y0 + off[1], z0 + off[2]],
-                sheet.turn,
-                sheet.lean,
-            );
+            let (x, y, z) = at;
             q.z = z;
             // A bone is ordered with the part it stands in for, which the turn puts behind the parts it was in front
             // of when the puppet shows its back. Among that part's pieces it keeps its place in the stack on both
@@ -741,6 +893,7 @@ impl Game {
             q.seed,
             q.color,
             Sheet {
+                turn: sheet.turn + q.turn,
                 lean: sheet.lean + q.lean,
                 bend: q.bend,
                 ..sheet
@@ -1563,6 +1716,154 @@ mod tests {
             assert!((on.1 - flat.1).abs() > 0.5);
             // The other parts take the whole bend, as they always did.
             assert_eq!(of(P_SCYTHE).bend, 0.5);
+        }
+    }
+
+    /// Where the shader draws a point of an instance's flat quad (`sheetPoint` and `project` in
+    /// `src/shader.wgsl`): on the screen, and how far towards the camera.
+    fn on_sheet(i: &Inst, l: [f32; 2]) -> [f32; 3] {
+        let top = i.hh.abs() + SHEET_PAD;
+        let mut b = [l[0], l[1], 0.0];
+        if i.bend.abs() > 1e-4 {
+            let th = i.bend * l[1] / top;
+            b = [
+                l[0],
+                th.sin() / i.bend * top,
+                (1.0 - th.cos()) / i.bend * top,
+            ];
+        }
+        let (c, s) = (i.rot.cos(), i.rot.sin());
+        let (x, y, z) = orient(
+            [b[0] * c - b[1] * s, b[0] * s + b[1] * c, b[2]],
+            i.turn,
+            i.lean,
+        );
+        [i.x + x, i.y + y - i.lift, i.depth + z]
+    }
+
+    /// The jointed puppet and the same puppet in one piece, both kept in the whole-puppet pose `p3` and held by
+    /// `sheet`: the part the pieces stand in for, and the pieces as `pose` puts them.
+    fn host_and_pieces(p3: Pose3, sheet: Sheet, pose: crate::bones::BonePose) -> (Inst, [Inst; 2]) {
+        let whole = drawn_pose(p3, sheet);
+        let host = *whole.iter().find(|i| part_of(i) == P_PLAYER_BODY).unwrap();
+        let (mut game, _) = jointed(true);
+        game.skeletons[RG_PLAYER].as_mut().unwrap().flat = 1.0;
+        game.inst.clear();
+        let mut l = look(sheet);
+        l.bones = Some((RG_PLAYER, pose));
+        game.draw_rig(&RIGS[RG_PLAYER], p3, l);
+        let piece = |part: f32| {
+            *game
+                .inst
+                .iter()
+                .find(|i| part_of(i) == part && flag(i) == 1.0)
+                .unwrap()
+        };
+        (host, [piece(P_PLAYER_BONE_0), piece(P_PLAYER_BONE_1)])
+    }
+
+    /// Ways to hold a puppet: its sheet, how far it bows, and its tilt in its own plane.
+    fn holds() -> [(Sheet, f32, f32); 8] {
+        let held = |turn, lean, bend| Sheet {
+            turn,
+            lean,
+            bend,
+            lift: 3.0,
+        };
+        [
+            (held(0.0, 0.0, 0.5), 0.0, 0.0),
+            (held(0.6, -0.3, 0.5), 0.0, 0.0),
+            (held(2.5, 0.4, -0.4), 0.0, 0.2),
+            (held(PI, -0.2, 0.3), 0.0, -0.3),
+            // Bowed from the feet, as a lunge does, and bowed and bent at once, as its recovery does.
+            (held(-0.6, -0.1, 0.0), -0.5, 0.0),
+            (held(0.6, -0.1, 0.5), -0.5, 0.3),
+            (held(4.0, 0.2, 0.3), 0.6, -0.25),
+            // Edge-on.
+            (held(FRAC_PI_2, 0.3, 0.4), 0.3, 0.1),
+        ]
+    }
+
+    #[test]
+    fn a_puppets_pieces_lie_on_its_sheet() {
+        use crate::bones::{Affine, MAX_BONES};
+        // However the puppet is held, bowed and bent, a piece at rest is a patch of the sheet its part would be:
+        // every corner of it is drawn where that point of the part is.
+        for (sheet, curl, tilt) in holds() {
+            let p3 = Pose3 {
+                flat: Pose { tilt, ..Pose::REST },
+                curl,
+                ..REST
+            };
+            let (host, pieces) = host_and_pieces(p3, sheet, [Affine::ID; MAX_BONES]);
+            for (piece, at) in pieces.iter().zip([[0.0, 0.0], [5.0, -20.0]]) {
+                for corner in [
+                    [0.0, 0.0],
+                    [-1.0, -1.0],
+                    [1.0, -1.0],
+                    [-1.0, 1.0],
+                    [1.0, 1.0],
+                ] {
+                    let l = [corner[0] * piece.hw.abs(), corner[1] * piece.hh];
+                    let (a, b) = (
+                        on_sheet(piece, l),
+                        on_sheet(&host, [at[0] + l[0], at[1] + l[1]]),
+                    );
+                    for k in 0..3 {
+                        assert!(
+                            (a[k] - b[k]).abs() < 2e-2,
+                            "{a:?} is not {b:?} (turn {}, bow {curl}, tilt {tilt})",
+                            sheet.turn
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_turned_piece_stays_on_at_its_pin() {
+        use crate::bones::{Affine, MAX_BONES};
+        // A piece a clip has turned is still on the piece it is pinned to: at its pin it lies on that sheet, and
+        // near the pin its paper runs as that sheet's does. (It bends only along its own height, so further out
+        // it leaves the sheet a little: at its free end, not at the joint.)
+        let by = 0.7f32;
+        let mut pose = [Affine::ID; MAX_BONES];
+        let (c, s) = (by.cos(), by.sin());
+        // Turned about its own middle, which carries its pin (the part's centre, at rest) off to `pin`.
+        let pin = [5.0 - (5.0 * c + 20.0 * s), -20.0 - (5.0 * s - 20.0 * c)];
+        pose[1] = Affine {
+            a: c,
+            b: s,
+            c: -s,
+            d: c,
+            tx: pin[0],
+            ty: pin[1],
+        };
+        for (sheet, curl, tilt) in holds() {
+            let p3 = Pose3 {
+                flat: Pose { tilt, ..Pose::REST },
+                curl,
+                ..REST
+            };
+            let (host, pieces) = host_and_pieces(p3, sheet, pose);
+            let piece = &pieces[1];
+            for l in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, -1.0]] {
+                // From the piece's middle its pin is where it was at rest, and from the part's it is at `pin`.
+                let own = [l[0] - 5.0, l[1] + 20.0];
+                let on = [pin[0] + l[0] * c - l[1] * s, pin[1] + l[0] * s + l[1] * c];
+                let (a, b) = (on_sheet(piece, own), on_sheet(&host, on));
+                for k in 0..3 {
+                    assert!(
+                        (a[k] - b[k]).abs() < 3e-2,
+                        "{a:?} is not {b:?} (turn {}, bow {curl}, tilt {tilt})",
+                        sheet.turn
+                    );
+                }
+            }
+            // Its middle is off the sheet by now, which a piece placed by its middle would not be.
+            let (a, b) = (on_sheet(piece, [0.0, 0.0]), on_sheet(&host, [5.0, -20.0]));
+            assert!((0..3).any(|k| (a[k] - b[k]).abs() > 3e-2));
         }
     }
 
