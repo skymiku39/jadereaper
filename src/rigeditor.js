@@ -36,11 +36,17 @@ const TOOLS = {
 	turn: [
 		"Turn",
 		"Drag a piece to turn it about its pivot. Hold Shift to move it instead.",
+		"Drag a piece to turn it at the playhead; Shift moves it.",
 	],
-	move: ["Move", "Drag a piece to shift it."],
+	move: [
+		"Move",
+		"Drag a piece to shift it.",
+		"Drag a piece to shift it at the playhead.",
+	],
 	cut: [
 		"Cut",
 		"Change the pieces: drag a corner of the selected piece's cut or its pivot, click an edge to add a corner, Alt-click a corner to remove it. Draw a cut well outside the drawing's outline, so it takes the paper margin too.",
+		"Drag a corner or the pivot; click an edge to add a corner, Alt-click one to remove it.",
 	],
 };
 /** A key's sliders: [min, max, step, label, what it is]. */
@@ -327,6 +333,7 @@ export async function addRigEditor(store, game) {
 	#rgTime { max-height: 36vh; display: flex; flex-direction: column; }
 	#rgTime .rg-buttons { margin: 0 0 3px; }
 	#rgTime .about { margin: 0; color: #7a6f5c; }
+	#rgTools .about { color: #7a6f5c; margin-left: 4px; }
 	#rgTime .gap { flex: 1; }
 	#rgTrackBox { overflow: auto; min-height: 0; padding-right: 8px; }
 	#rgTracks { position: relative; }
@@ -854,10 +861,18 @@ export async function addRigEditor(store, game) {
 		enable("#rgEase", !!k);
 		const state = side.querySelector("#rgKeyState");
 		if (!b || !state) return;
-		const text = k ? "On a key." : "Between keys: a change adds a key here.";
+		const text = k
+			? "On a key."
+			: "Between keys: a change adds a key here. The ease shown is the key before's, and is set on a key.";
 		if (state.textContent !== text) state.textContent = text;
 		const ease = side.querySelector("#rgEase");
-		const kind = k?.ease ?? "linear";
+		// Between keys the piece is on its way from the key before, round from the last one in a loop.
+		const list = keysOf(b.id);
+		const from =
+			k ??
+			[...list].reverse().find((o) => o.t <= view.t) ??
+			(looped() ? list[list.length - 1] : list[0]);
+		const kind = from?.ease ?? "linear";
 		if (ease.value !== kind) ease.value = kind;
 		// On a key, its own numbers: the playhead can be a hair beside it.
 		const pose = k ? { ...KEY_REST, ...k } : poseOf(b.id);
@@ -989,7 +1004,8 @@ export async function addRigEditor(store, game) {
 			)
 			.join("")}
 		<label title="Pull the pieces apart, to see what each one carries">Apart <input id="rgExplode" type="range" min="0" max="1" step="0.05" value="${view.explode}" style="width:5em"></label>
-		<button type="button" id="rgFit" title="Show the whole puppet (the wheel zooms, the right button drags the view)">Fit</button>`;
+		<button type="button" id="rgFit" title="Show the whole puppet (the wheel zooms, the right button drags the view)">Fit</button>
+		<span class="about">${esc(TOOLS[view.tool]?.[2] ?? "")}</span>`;
 		for (const b of tools.querySelectorAll("[data-tool]"))
 			b.onclick = () => setTool(b.dataset.tool);
 		tools.querySelector("#rgExplode").oninput = (e) => {
@@ -1690,7 +1706,7 @@ export async function addRigEditor(store, game) {
 				? `${view.playing ? "Playing" : "Paused in"} a game scene on its own time, ${Math.min(stage.time, stage.length).toFixed(2)} of ${stage.length.toFixed(2)} s.${p ? ` The timeline below still edits the ${view.clip} clip.` : ""}`
 				: "") ||
 			(p
-				? `${view.rig} plays "${p.name}": ${p.bones.length} pieces, seams ${p.seams ?? "cut"}${p.fps > 0 ? `, ${p.fps} poses a second` : ""}. Drag a piece in the drawing to pose it at the playhead.`
+				? `${view.rig} plays "${p.name}": ${p.bones.length} pieces, seams ${p.seams ?? "cut"}${p.fps > 0 ? `, ${p.fps} poses a second` : ""}.`
 				: `${view.rig} is one sheet of paper.`);
 		return true;
 	};
