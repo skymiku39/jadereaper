@@ -195,6 +195,32 @@ test("where cuts overlap, the piece in front keeps the lines and the one behind 
 	assert.equal(rest.paper.hole.length, 1);
 });
 
+test("the rest knows which of its tabs lie under a piece in front", () => {
+	const loop = [
+		[0, 0],
+		[10, 0],
+		[10, 10],
+		[0, 10],
+	];
+	const [rest] = boneRegions({
+		bones: [
+			{ id: "rest", rest: true, z: 0, pivot: [0, 0] },
+			{ id: "ear", z: -1, pivot: [5, 5], tab: 4, cut: [loop] },
+			{ id: "horn", z: 1, pivot: [5, 5], tab: 4, cut: [loop] },
+		],
+	});
+	// The bake draws a pen line round a tab that a piece in front hides, for when that piece comes off.
+	assert.deepEqual(
+		rest.paper.hole.map((h) => h.front),
+		[false, true],
+	);
+	// Only the tab over a piece behind keeps the drawing's own lines.
+	assert.deepEqual(
+		rest.ink.hole.map((h) => h.front),
+		[false],
+	);
+});
+
 test("sampleKeys in-betweens as the core does", () => {
 	const keys = [
 		{ t: 0.2, rot: 10, ease: "linear" },

@@ -666,6 +666,46 @@ function cutEdges(region, paper, step) {
 	];
 }
 
+/**
+ * The pen lines round the paper a rest keeps at the pin of a piece in front of it (its tab): `[{ pts, closed,
+ * width }]`. The drawing's outline there is that piece's ink, and along the tab's round edge the drawing has no
+ * line at all, so the bake draws both on the rest: hidden under the piece as long as it is pinned on, and a whole
+ * outline, not a stretch of bare paper, once it has come off (a doll's death).
+ */
+function tabLines(sheet, plan, region, step) {
+	const holes = region.paper.hole ?? [];
+	const runs = [];
+	for (const h of holes) {
+		if (!h.front || !(h.r > 0)) continue;
+		// Under this piece's cut, and not where another piece's cut leaves the rest no paper.
+		const under = (p) =>
+			windings([h.loop], p)[0] !== 0 &&
+			!holes.some((o) => o !== h && holed(o, p));
+		const near = (p) => Math.hypot(p[0] - h.at[0], p[1] - h.at[1]) < h.r;
+		sheet.lines.strokes.forEach((st, i) => {
+			const how = plan.strokes[i];
+			if (!how.out.includes(true)) return;
+			const pts = flatten(st.pts, st.closed, how.steps);
+			for (const run of stretches(pts, st.closed, (p) => under(p) && near(p), {
+				out: how.out,
+			}))
+				runs.push({ ...run, width: st.width });
+		});
+		const n = Math.max(12, Math.ceil((Math.PI * 2 * h.r) / step));
+		const round = Array.from({ length: n }, (_, k) => {
+			const a = (Math.PI * 2 * k) / n;
+			return [h.at[0] + Math.cos(a) * h.r, h.at[1] + Math.sin(a) * h.r];
+		});
+		for (const run of stretches(
+			round,
+			true,
+			(p) => under(p) && inEvenOdd(sheet.flat, p),
+		))
+			runs.push({ ...run, width: sheet.lineW });
+	}
+	return runs;
+}
+
 /** Draw a piece's paper margin, `rim` wide in the drawing's units, all of it: what the drawing covers comes after. */
 function drawRim(ctx, sheet, plan, piece, rim, s) {
 	const { region, joined, outer } = piece;
@@ -769,6 +809,25 @@ function bakePiece(grid, sheet, plan, piece, cell, rim) {
 	}
 	// Added, not laid over, so a soft edge between the two stays whole.
 	mask(out, "lighter", own.canvas, cell);
+	// A cut rest's tabs under the pieces in front of it get their pen line last, over the margin as the drawing's
+	// own outline lies over it. Not a joined rest's: its drawing shows through the pieces above.
+	const tabs = joined ? [] : tabLines(sheet, plan, region, FLAT_STEP / grid.s);
+	if (tabs.length) {
+		inUnits(out, grid, cell);
+		out.strokeStyle = INK;
+		out.lineCap = out.lineJoin = "round";
+		for (const { pts, closed, width } of tabs) {
+			out.lineWidth = width;
+			out.beginPath();
+			pts.forEach(([x, y], i) => {
+				if (i) out.lineTo(x, y);
+				else out.moveTo(x, y);
+			});
+			if (closed) out.closePath();
+			out.stroke();
+		}
+		out.setTransform(1, 0, 0, 1, -cell[0], -cell[1]);
+	}
 	mask(out, "destination-out", masks.under, masks.box);
 	return out.canvas;
 }

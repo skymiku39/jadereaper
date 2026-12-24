@@ -26,7 +26,8 @@
 // moves. A piece that sticks out of the drawing (an ear, a tail) would leave its shape behind instead, so give it a
 // `tab`: the rest bone then keeps nothing under that piece's cut but a round tab of that radius at its pivot, which
 // covers the joint as the piece turns (`tab: 0` keeps nothing). Under a piece in front of the rest bone the tab is
-// plain paper; over a piece behind it (a lower `z`) the tab keeps the rest bone's lines too.
+// plain paper, with a pen line round its edge for when that piece comes off; over a piece behind it (a lower `z`)
+// the tab keeps the rest bone's lines too.
 //
 // Nothing here touches the page, so the tool tests can check the rig files with it.
 
@@ -221,20 +222,27 @@ export const clockwise = (loop) =>
  * What each bone of a preset carries, for cutting the drawing: `ink` is where its lines and ink fills show and
  * `paper` where its paper fill shows, each as `{ all, add, cut }`: `all` starts from the whole drawing, `add` is
  * a list of outlines whose union it is otherwise, `cut` lists outlines taken out of it one by one, and `hole`
- * lists outlines taken out apart from a disc (`{ loop, at, r }`: a bone's `tab`).
+ * lists outlines taken out apart from a disc (`{ loop, at, r, front }`: a bone's `tab`, and whether that bone lies
+ * in front of this one).
  */
 export function boneRegions(preset) {
 	const bones = preset.bones ?? [];
 	const cuts = bones.map((b) => (b.rest ? [] : (b.cut ?? []).map(clockwise)));
 	return bones.map((b, i) => {
 		if (b.rest) {
-			// A bone with a tab: the rest keeps only a disc under (or, for a bone behind it, over) its cut.
+			// A bone with a tab: the rest keeps only a disc under (or, for a bone behind it, over) its cut. `front`
+			// marks the disc of a bone in front, which hides it until that bone comes off.
 			const tabs = (behind) =>
 				bones.flatMap((o, j) =>
 					!o.rest &&
 					o.tab !== undefined &&
 					(behind === undefined || (o.z ?? 0) < (b.z ?? 0) === behind)
-						? cuts[j].map((loop) => ({ loop, at: o.pivot, r: o.tab }))
+						? cuts[j].map((loop) => ({
+								loop,
+								at: o.pivot,
+								r: o.tab,
+								front: (o.z ?? 0) >= (b.z ?? 0),
+							}))
 						: [],
 				);
 			const behind = (o) => o.tab !== undefined && (o.z ?? 0) < (b.z ?? 0);
