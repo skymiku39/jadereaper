@@ -252,11 +252,14 @@ export async function addRigEditor(store, game) {
 	/** Where the game's view looks while a scene plays, and the scene's time it was last set at. */
 	let eye = null,
 		eyeAt = 0;
+	/** Who the scene's other character is, while it stands too far from the edited one to be in the view with it. */
+	let unseen = "";
 	/** Show the puppet held in the clip ("hold") or a scene of src/stage.js. */
 	function setShow(show) {
 		view.show = show;
 		view.note = "";
 		eye = null;
+		unseen = "";
 		stage.set(show === "hold" ? holdScene() : show);
 	}
 	/** Edit another character. */
@@ -309,7 +312,7 @@ export async function addRigEditor(store, game) {
 	  linear-gradient(#2b262200, #2b262233) bottom / 100% 12px no-repeat scroll, #fffdf6; }
 	#rgSide section { border-top: 1px solid ${FAINT}; padding-top: 4px; }
 	#rgSide section:first-child { border-top: none; }
-	#rgSide h3 { font: 600 13px system-ui, sans-serif; margin: 4px 0 0; color: ${GREEN}; }
+	#rgSide h3 { font: 600 13px system-ui, sans-serif; margin: 4px 0 3px; color: ${GREEN}; }
 	#rgSide .about { margin: 0 0 4px; color: #7a6f5c; }
 	#rgSide details { margin: 2px 0 4px; }
 	#rgSide summary { cursor: pointer; color: ${GREEN}; width: fit-content; }
@@ -337,15 +340,16 @@ export async function addRigEditor(store, game) {
 	#rgTime .gap { flex: 1; }
 	#rgTrackBox { overflow: auto; min-height: 0; padding-right: 8px; }
 	#rgTracks { position: relative; }
-	#rgTracks .track { display: grid; grid-template-columns: 7em 1fr; gap: 6px; align-items: center; height: 20px; }
+	#rgTracks .track { display: grid; grid-template-columns: 7em 1fr; gap: 12px; align-items: center; height: 20px; }
 	#rgTracks .track > button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; }
 	#rgTracks .lane { position: relative; height: 14px; background: #efe7d2; border-radius: 3px; cursor: pointer; }
 	#rgTracks .ruler .lane { background: none; border-bottom: 1px solid ${FAINT}; border-radius: 0; }
-	#rgTracks .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid ${FAINT}; padding-left: 2px; font-size: 10px; color: #7a6f5c; pointer-events: none; }
+	#rgTracks .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid ${FAINT}; padding-left: 2px; font-size: 11px; line-height: 14px; color: #7a6f5c; pointer-events: none; }
+	#rgTracks .tick.end { right: 0; border-left: none; border-right: 1px solid ${FAINT}; padding: 0 2px 0 0; }
 	#rgTracks .key { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; background: ${INK}; transform: rotate(45deg) scale(0.8);
 	  cursor: ew-resize; border-radius: 1px; }
 	#rgTracks .key.on { background: ${RED}; }
-	#rgHead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid ${RED}; pointer-events: none; }
+	#rgHead { position: absolute; top: 4px; bottom: 0; width: 0; border-left: 2px solid ${RED}; pointer-events: none; }
 	@media (max-width: 900px) { #rgViews { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
 	@media (max-width: 720px) { #rg { grid-template-columns: 1fr; grid-template-rows: 60vh auto; overflow: auto; } }`;
 	document.head.append(style);
@@ -498,7 +502,7 @@ export async function addRigEditor(store, game) {
 				: ""
 		}
 		<section><h3>Keep</h3>
-		<p class="about">Changes stay in this browser and play in ?debug&amp;rig=enable. To make them the game's, put the files in the repository.</p>
+		<p class="about">Changes stay in this browser and play in <span style="white-space:nowrap">?debug&amp;rig=enable</span>. To make them the game's, put the files in the repository.</p>
 		<div class="rg-buttons">
 		  <button type="button" id="rgDownload" title="Save assets/rigs/${fileOf(view.rig)}.json with every preset as edited here">Download ${fileOf(view.rig)}.json</button>
 		  <button type="button" id="rgCopy" title="Copy the same file's text">Copy it</button>
@@ -1040,10 +1044,12 @@ export async function addRigEditor(store, game) {
 			Object.values(p.clips?.[name]?.keys ?? {}).some((k) => k.length);
 		const step = len > 2 ? 0.5 : len > 0.8 ? 0.2 : 0.1;
 		const ticks = [];
-		for (let t = 0; t < len - 1e-6; t += step)
+		// A mark too near the end gives way to the end's own, which names the clip's length.
+		for (let t = 0; t < len * 0.93; t += step)
 			ticks.push(
 				`<span class="tick" style="left:${(t / len) * 100}%">${tidyNumber(t)}</span>`,
 			);
+		ticks.push(`<span class="tick end">${tidyNumber(len)}</span>`);
 		const timing =
 			CLIP_TIMING[view.clip] ??
 			(p.fps > 0
@@ -1246,11 +1252,38 @@ export async function addRigEditor(store, game) {
 		half = [(x1 - x0) / 2, (y1 - y0) / 2];
 	}
 	const dpr = () => devicePixelRatio || 1;
+	/** How far from the puppet's middle the pieces and their cuts reach once they are pulled apart, in world units. */
+	function reach() {
+		const out = [...half];
+		if (!baked || !(view.explode > 0)) return out;
+		for (const b of baked.bones) {
+			const pull = [b.cx - mid[0], b.cy - mid[1]].map(
+				(v) => v * view.explode * 1.2,
+			);
+			const pts = [
+				[b.cx - b.hw, b.cy - b.hh],
+				[b.cx + b.hw, b.cy + b.hh],
+				...(boneOf(b.id)?.cut ?? []).flat().map(toWorld),
+			];
+			for (const p of pts)
+				for (const k of [0, 1])
+					out[k] = Math.max(out[k], Math.abs(p[k] + pull[k] - mid[k]));
+		}
+		return out;
+	}
 	/** The view: world to canvas pixels. */
 	function camera() {
 		const [w, h] = [draw.width, draw.height];
+		// The whole puppet with room round it, and every piece and cut in view when they are pulled apart.
+		const [rx, ry] = reach();
+		const edge = 20 * dpr();
 		const cam = view.cam ?? {
-			s: Math.min(w / (half[0] * 3.2), h / (half[1] * 2.8)),
+			s: Math.min(
+				w / (half[0] * 3.2),
+				h / (half[1] * 2.8),
+				Math.max(1, w / 2 - edge) / rx,
+				Math.max(1, h / 2 - edge) / ry,
+			),
 			x: mid[0],
 			y: mid[1],
 		};
@@ -1642,6 +1675,15 @@ export async function addRigEditor(store, game) {
 		if (!me) return;
 		const other = all.find((c) => c[0] !== enemy) ?? me;
 		const margin = view.rig === "elite" ? 95 : 60;
+		// The view leans towards the other one by at most half its size less the margin, so further apart than this
+		// it is out of the picture (a wisp keeps its distance).
+		unseen =
+			Math.abs(other[1] - me[1]) > shown.w - margin ||
+			Math.abs(other[2] - me[2]) > shown.h - margin
+				? enemy
+					? "the player"
+					: "the enemy"
+				: "";
 		const lean = (d, size) => {
 			const most = Math.max(0, size / 2 - margin);
 			return Math.min(most, Math.max(-most, d / 2));
@@ -1703,7 +1745,7 @@ export async function addRigEditor(store, game) {
 		note.textContent =
 			view.note ||
 			(view.show !== "hold"
-				? `${view.playing ? "Playing" : "Paused in"} a game scene on its own time, ${Math.min(stage.time, stage.length).toFixed(2)} of ${stage.length.toFixed(2)} s.${p ? ` The timeline below still edits the ${view.clip} clip.` : ""}`
+				? `${view.playing ? "Playing" : "Paused in"} a game scene on its own time, ${Math.min(stage.time, stage.length).toFixed(2)} of ${stage.length.toFixed(2)} s.${p ? ` The timeline below still edits the ${view.clip} clip.` : ""}${unseen ? ` Zoom out to see ${unseen}.` : ""}`
 				: "") ||
 			(p
 				? `${view.rig} plays "${p.name}": ${p.bones.length} pieces, seams ${p.seams ?? "cut"}${p.fps > 0 ? `, ${p.fps} poses a second` : ""}.`
